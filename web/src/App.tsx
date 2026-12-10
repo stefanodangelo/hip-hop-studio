@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "./api";
 import ArrangementEditor from "./Arrangement";
 import BriefForm from "./BriefForm";
+import Studio from "./Studio";
 import TakeCard from "./TakeCard";
 import type { Arrangement, Asset, Brief, Meta, Preview, ProjectSummary, Song, Take } from "./types";
 
@@ -29,7 +30,7 @@ export default function App() {
   const [hideDiscarded, setHideDiscarded] = useState(true);
   const [creating, setCreating] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
-  const [tab, setTab] = useState<"brief" | "arrange">("brief");
+  const [tab, setTab] = useState<"brief" | "arrange" | "studio">("brief");
   const [arr, setArr] = useState<Arrangement | null>(null);
   const [assets, setAssets] = useState<Asset[]>([]);
   const [savedVersion, setSavedVersion] = useState("0");
@@ -289,6 +290,11 @@ export default function App() {
         <button type="button" role="tab" aria-selected={tab === "arrange"} className={tab === "arrange" ? "on" : ""} onClick={() => setTab("arrange")}>
           Arrangement
         </button>
+        {meta.features.studio && (
+          <button type="button" role="tab" aria-selected={tab === "studio"} className={tab === "studio" ? "on" : ""} onClick={() => setTab("studio")}>
+            Studio
+          </button>
+        )}
       </div>
     </>
   );
@@ -300,7 +306,7 @@ export default function App() {
           ☰
         </button>
         <h1>HipHop Studio</h1>
-        <span className="muted release">{meta.release} · {tab === "arrange" ? "arranged beat" : "beat sketchpad"}</span>
+        <span className="muted release">{meta.release} · {tab === "studio" ? "studio" : tab === "arrange" ? "arranged beat" : "beat sketchpad"}</span>
         <span className="spacer" />
         <span className={`chip ${engine.ready ? "ok" : ""}`} title="The engine starts when you make a beat">
           {engine.ready ? "● Engine running" : "○ Engine starts on demand"}
@@ -363,7 +369,25 @@ export default function App() {
             </button>
           </div>
         ) : (
-          tab === "arrange" && arr ? (
+          tab === "studio" && arr ? (
+            <div className="arrange">
+              {titleBar}
+              <Studio
+                songId={song.id}
+                meta={meta}
+                takes={takes}
+                arrangement={arr}
+                bpm={brief.bpm}
+                version={savedVersion}
+                busy={active}
+                onSong={setTakes}
+                onArrangement={editArr}
+                onRate={(id, r) => void mutate(api.rate(song.id, id, r))}
+                onDelete={(id) => void mutate(api.deleteTake(song.id, id))}
+                onError={fail}
+              />
+            </div>
+          ) : tab === "arrange" && arr ? (
             <div className="arrange">
               {titleBar}
               <div className="make inline">

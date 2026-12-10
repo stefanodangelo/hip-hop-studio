@@ -27,9 +27,11 @@ from .features import AVAILABLE_FROM, FEATURES, RELEASE, unsupported
 from .phrases import INSTRUMENT_GROUPS, INSTRUMENTS, PRESETS, SECTION_LABELS, SUBGENRE_LABELS
 from .projects import NotFound, ProjectError, ProjectStore, Rating, Song, slugify
 from .prompt import SKETCH_BARS, build_prompt, preset_brief
+from .regions import CONTEXT_BARS
 from .render import stems_zip
 from .sketch import SketchService
 from .songrender import SongRenderer
+from .studio import MAX_REGION_BARS, StudioService, preset_summary
 
 OPTIONS: dict[str, list[dict[str, str]]] = {
     "feel": [
@@ -72,15 +74,35 @@ class GenerateRequest(BaseModel):
     takes: int | None = Field(None, ge=1, le=4)
 
 
+class EditRequest(BaseModel):
+    preset: str | None = None
+    prompt: str = Field("", max_length=300)
+    start_bar: int = Field(ge=1, le=128)
+    end_bar: int = Field(ge=1, le=128)
+    lanes: list[str] | None = None
+    count: int = Field(2, ge=1, le=4)
+
+
+class CopyRequest(BaseModel):
+    source_start: int = Field(ge=1, le=128)
+    target_start: int = Field(ge=1, le=128)
+    bars: int = Field(ge=1, le=MAX_REGION_BARS)
+    lanes: list[str] | None = None
+
+
 class RatingRequest(BaseModel):
     rating: Rating | None = None
 
 
 def build_router(
-    store: ProjectStore, service: SketchService, manager: EngineManager, backend: str
+    store: ProjectStore,
+    service: SketchService,
+    manager: EngineManager,
+    backend: str,
+    studio: StudioService,
+    renderer: SongRenderer,
 ) -> APIRouter:
     router = APIRouter(prefix="/api")
-    renderer = SongRenderer(store)
 
     def guard(fn):  # noqa: ANN001, ANN202 - tiny error-mapping helper
         try:
@@ -107,6 +129,11 @@ def build_router(
             "key_roots": KEY_ROOTS,
             "presets": {k: preset_brief(k).model_dump() for k in PRESETS},
             "export_formats": list(FORMATS),
+            "studio": {
+                "presets": preset_summary(),
+                "max_region_bars": MAX_REGION_BARS,
+                "context_bars": CONTEXT_BARS,
+            },
             "arrangement": {
                 "events": [
                     {"id": k, **v, "supported": k in SUPPORTED_EVENTS}
@@ -194,8 +221,11 @@ def build_router(
         problems = arrangement.problems()
         for e in arrangement.events:
             if e.type not in SUPPORTED_EVENTS:
+                info = EVENT_INFO[e.type]
                 problems.append(
-                    f"{EVENT_INFO[e.type]['label']} arrives in {EVENT_INFO[e.type]['release']}."
+                    f"{info['label']}: {info['help']}"
+                    if info.get("where") == "studio"
+                    else f"{info['label']} arrives in {info['release']}."
                 )
             if e.type == "producer_tag" and not any(
                 a["name"] == e.asset for a in renderer.list_assets(song_id)
@@ -210,6 +240,23 @@ def build_router(
     @router.post("/projects/{song_id}/generate-song", status_code=202)
     def generate_song(song_id: str, req: GenerateRequest | None = None) -> Song:
         return guard(lambda: service.generate_song(song_id, req.takes if req else None))
+
+    @router.post("/projects/{song_id}/takes/{take_id}/edit", status_code=202)
+    def edit_take(song_id: str, take_id: str, req: EditRequest) -> Song:
+        return guard(
+            lambda: studio.edit(
+                song_id, take_id, req.preset, req.prompt, req.start_bar, req.end_bar, req.lanes,
+                req.count,
+            )
+        )  # fmt: skip
+
+    @router.post("/projects/{song_id}/takes/{take_id}/copy", status_code=201)
+    def copy_section(song_id: str, take_id: str, req: CopyRequest) -> Song:
+        return guard(
+            lambda: studio.copy_section(
+                song_id, take_id, req.source_start, req.target_start, req.bars, req.lanes
+            )
+        )
 
     @router.get("/projects/{song_id}/assets")
     def list_assets(song_id: str) -> list[dict[str, object]]:

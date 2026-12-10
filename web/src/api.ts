@@ -52,6 +52,23 @@ export const api = {
     if (!res.ok) throw new Error(typeof body.detail === "string" ? body.detail : res.statusText);
     return body as Asset;
   },
+  edit: (
+    id: string,
+    takeId: string,
+    body: {
+      preset: string;
+      prompt: string;
+      start_bar: number;
+      end_bar: number;
+      lanes: string[];
+      count: number;
+    },
+  ) => call<Song>(`/projects/${id}/takes/${takeId}/edit`, json("POST", body)),
+  copy: (
+    id: string,
+    takeId: string,
+    body: { source_start: number; target_start: number; bars: number; lanes: string[] },
+  ) => call<Song>(`/projects/${id}/takes/${takeId}/copy`, json("POST", body)),
   stemsUrl: (id: string, takeId: string) => `/api/projects/${id}/takes/${takeId}/stems`,
   engineStop: () => call<Meta["engine"]>("/engine/stop", json("POST")),
   audioUrl: (id: string, takeId: string, v = "") =>

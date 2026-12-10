@@ -60,6 +60,23 @@ export type Arrangement = { sections: Section[]; events: ArrEvent[] };
 
 export type Asset = { name: string; duration_s: number };
 
+export type TakeEdit = {
+  kind: "repaint" | "copy";
+  preset: string;
+  label: string;
+  start_bar: number;
+  end_bar: number;
+  lanes: Lane[];
+  prompt: string;
+  removed: string[];
+  shift_ms?: number;
+  gain_db?: number;
+  timing_match?: number;
+  length_note?: string;
+  source_start?: number;
+  source_end?: number;
+};
+
 export type Take = {
   id: string;
   number: number;
@@ -79,6 +96,8 @@ export type Take = {
   grid: { locked: boolean; est_bpm: number; drift_ms: number; confidence: number; notes: string[] } | null;
   split: { method: string; leftover_pct: number } | null;
   lanes: Record<string, string> | null;
+  parent: string | null;
+  edit: TakeEdit | null;
   rating: "keep" | "discard" | null;
   created_at: string;
 };
@@ -117,6 +136,20 @@ export type Meta = {
   key_roots: string[];
   presets: Record<string, Brief>;
   export_formats: string[];
+  studio: {
+    presets: {
+      id: string;
+      label: string;
+      help: string;
+      lanes: Lane[];
+      region: "selection" | "last_bar" | "bar_before" | "to_section_end";
+      job: "repaint" | "copy" | "event" | "lego";
+      available: boolean;
+      why: string;
+    }[];
+    max_region_bars: number;
+    context_bars: number;
+  };
   arrangement: {
     events: { id: EventType; label: string; lanes: Lane[]; release: string; help: string; supported: boolean }[];
     section_kinds: Opt[];

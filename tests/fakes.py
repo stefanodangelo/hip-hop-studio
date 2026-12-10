@@ -37,6 +37,21 @@ def beat_audio(seconds: float, bpm: float = 140.0) -> bytes:
     return buf.getvalue()
 
 
+def repaint_audio(raw: bytes, start_s: float, end_s: float, seed: int) -> bytes:
+    """What a repaint does to its source: the audio outside the region comes back as it was and
+    the region is replaced by something different, a different one for each seed."""
+    data, sr = sf.read(io.BytesIO(raw), dtype="float32", always_2d=True)
+    a = int(start_s * sr)
+    b = len(data) if end_s < 0 else min(len(data), int(end_s * sr))
+    t = np.arange(b - a) / sr
+    freq = 220.0 + 110.0 * (seed % 5)
+    data = data.copy()
+    data[a:b] = (0.4 * np.sin(2 * np.pi * freq * t))[:, None].astype("float32")
+    buf = io.BytesIO()
+    sf.write(buf, data, sr, format="FLAC")
+    return buf.getvalue()
+
+
 def duration_of(raw: bytes) -> float:
     info = sf.info(io.BytesIO(raw))
     return info.duration
@@ -248,7 +263,15 @@ def make_acestep_app(fail_labels: tuple[str, ...] = ()) -> FastAPI:
                 duration_of(src_bytes) if src_bytes else float(fields.get("audio_duration", 10))
             )
             name = f"{task_id}.flac"
-            state["files"][name] = beat_audio(seconds, float(fields.get("bpm", 140)))
+            if task == "repaint" and src_bytes:
+                state["files"][name] = repaint_audio(
+                    src_bytes,
+                    float(fields.get("repainting_start", 0)),
+                    float(fields.get("repainting_end", -1)),
+                    int(fields.get("seed", 0)),
+                )
+            else:
+                state["files"][name] = beat_audio(seconds, float(fields.get("bpm", 140)))
             state["tasks"][task_id] = {
                 "status": 1,
                 "result": json.dumps([{"file": f"/v1/audio?path={name}", "status": 1}]),

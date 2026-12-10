@@ -3,14 +3,14 @@ releases are refused until their release ships."""
 
 from __future__ import annotations
 
-RELEASE = "R2"
+RELEASE = "R3"
 
 FEATURES = {
     "vocals": False,  # R4
     "sample": False,  # R5
     "minimax": False,  # R6
     "arrangement": True,  # R2
-    "studio": False,  # R3
+    "studio": True,  # R3
 }
 
 AVAILABLE_FROM = {"vocals": "R4", "sample": "R5", "minimax": "R6"}

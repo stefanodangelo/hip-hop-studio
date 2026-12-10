@@ -1,0 +1,515 @@
+"""Studio (R3): fix part of a song take by describing it.
+
+An edit never changes a take. It makes a new take that is a copy of its parent with a few bars
+replaced, so every version stays playable, A/B needs no re-render and undo is picking the parent.
+The parent chain is the history."""
+
+from __future__ import annotations
+
+import logging
+import shutil
+import threading
+import uuid
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import soundfile as sf
+from scipy import signal
+
+from .arrangement import LANE_LABELS, LANES
+from .banned import filter_text
+from .jobs import JobSpec, JobType
+from .projects import NotFound, ProjectError, ProjectStore, Song, Take
+from .prompt import INSTRUMENTAL_LYRICS
+from .queue import JobRecord
+from .regions import (
+    CONTEXT_BARS,
+    MAX_REGION_BARS,
+    MAX_SHIFT_MS,
+    XFADE_MS,
+    Region,
+    bar_sample,
+    level_gain,
+    measure_shift,
+    shift_audio,
+    splice,
+    window_for,
+)
+from .render import write_flac
+from .sketch import BUSY, MAX_PENDING, SketchService
+from .songrender import SongRenderer
+from .stems import split_drums_music
+
+log = logging.getLogger(__name__)
+MIN_MATCH = 0.3  # below this the timing check is not trusted and nothing is shifted
+MIN_SHIFT_MS = 2.0
+
+
+@dataclass(frozen=True)
+class StudioPreset:
+    id: str
+    label: str
+    help: str
+    lanes: tuple[str, ...]
+    region: str  # selection | last_bar | bar_before | to_section_end
+    phrase: str = ""  # added to the take's caption; empty for free text and copy
+    job: str = "repaint"  # repaint | copy | event | lego
+    available: bool = True
+    why: str = ""  # when not available
+
+
+PRESETS: tuple[StudioPreset, ...] = (
+    StudioPreset(
+        "harder_drums",
+        "Harder drums",
+        "Repaints the drums and 808 in the selection.",
+        ("drums",),
+        "selection",
+        "harder hitting drums, punchier kick, tighter snare, more aggressive",
+    ),
+    StudioPreset(
+        "hat_rolls",
+        "Add hi-hat rolls",
+        "Repaints the last bar of the selection with a hat roll.",
+        ("drums",),
+        "last_bar",
+        "fast hi-hat roll, rolling triplet hats through the bar, same groove",
+    ),
+    StudioPreset(
+        "fill_into_hook",
+        "Fill into the next section",
+        "Repaints the bar before the selection with a drum fill.",
+        ("drums",),
+        "bar_before",
+        "short drum fill with a snare build leading into the next section",
+    ),
+    StudioPreset(
+        "beat_switch",
+        "Beat switch here",
+        "Repaints from the selection's first bar to the end of its section: new drums and music, "
+        "same tempo and key.",
+        ("drums", "music"),
+        "to_section_end",
+        "beat switch, new drum pattern and a different feel, same key and tempo",
+    ),
+    StudioPreset(
+        "free_text",
+        "Describe it",
+        "Repaints the selection as you describe it.",
+        ("drums", "music"),
+        "selection",
+    ),
+    StudioPreset(
+        "copy_section",
+        "Copy from another section",
+        "Copies the audio of another bar range here. No AI, so repeated hooks match exactly.",
+        ("drums", "music"),
+        "selection",
+        job="copy",
+    ),
+    StudioPreset(
+        "strip_808",
+        "Strip to 808",
+        "Adds an 808-only event over the selection. No AI.",
+        ("drums", "music"),
+        "selection",
+        job="event",
+    ),
+    StudioPreset(
+        "new_melody",
+        "New melody, same chords",
+        "Makes a new Music part over the rest. Needs the base model.",
+        ("music",),
+        "selection",
+        job="lego",
+        available=False,
+        why="needs the base model, which arrives with vocals (R4)",
+    ),
+)
+PRESET_BY_ID = {p.id: p for p in PRESETS}
+
+
+def resolve_region(
+    preset: StudioPreset, start: int, end: int, section_end: int | None, total_bars: int
+) -> Region:
+    """The bars the preset will change, given what the user selected."""
+    if preset.region == "last_bar":
+        region = Region(end, end)
+    elif preset.region == "bar_before":
+        if start <= 1:
+            raise ProjectError("there is no bar before bar 1 to put a fill in")
+        region = Region(start - 1, start - 1)
+    elif preset.region == "to_section_end":
+        region = Region(start, min(section_end or end, start + MAX_REGION_BARS - 1))
+    else:
+        region = Region(start, end)
+    try:
+        region.check(total_bars)
+    except ValueError as exc:
+        raise ProjectError(str(exc)) from None
+    return region
+
+
+def section_end_for(song: Song, bar: int) -> int | None:
+    for _sec, first, last in song.arrangement.section_ranges():
+        if first <= bar <= last:
+            return last
+    return None
+
+
+def preset_summary() -> list[dict[str, Any]]:
+    return [
+        {
+            "id": p.id, "label": p.label, "help": p.help, "lanes": list(p.lanes),
+            "region": p.region, "job": p.job, "available": p.available, "why": p.why,
+        }
+        for p in PRESETS
+    ]  # fmt: skip
+
+
+def _read(path: Path) -> tuple[np.ndarray, int]:
+    data, sr = sf.read(str(path), dtype="float32", always_2d=True)
+    return data, sr
+
+
+def _to_sr(x: np.ndarray, sr: int, target: int) -> np.ndarray:
+    if sr == target:
+        return x
+    from math import gcd
+
+    g = gcd(sr, target)
+    return signal.resample_poly(x, target // g, sr // g, axis=0).astype("float32")
+
+
+def _stereo(x: np.ndarray) -> np.ndarray:
+    return np.repeat(x, 2, axis=1) if x.shape[1] == 1 else x[:, :2]
+
+
+class StudioService:
+    def __init__(self, base: SketchService, renderer: SongRenderer) -> None:
+        self.base = base
+        self.store: ProjectStore = base.store
+        self.renderer = renderer
+        self._sources: dict[Path, int] = {}
+        self._lock = threading.Lock()
+
+    # -- helpers ---------------------------------------------------------------------------------
+    def _base_take(self, song: Song, take_id: str) -> Take:
+        take = song.take(take_id)
+        if take.kind != "song" or take.status != "ok" or not take.lanes or not take.bars:
+            raise ProjectError("pick a finished song take to edit")
+        return take
+
+    def _lane_audio(self, song_id: str, take: Take) -> tuple[dict[str, np.ndarray], int]:
+        assert take.lanes
+        lanes, sr = {}, 0
+        for name in LANES:
+            path = self.store.resolve_file(song_id, take.lanes[name])
+            if not path.is_file():
+                raise NotFound("a lane file is missing from the project folder")
+            lanes[name], sr = _read(path)
+        n = min(len(v) for v in lanes.values())
+        return {k: v[:n] for k, v in lanes.items()}, sr
+
+    def _check_lanes(self, lanes: list[str]) -> list[str]:
+        if not lanes or any(x not in LANES for x in lanes) or len(set(lanes)) != len(lanes):
+            raise ProjectError("pick Drums + 808, Music or both")
+        return [x for x in LANES if x in lanes]
+
+    def _new_takes(
+        self, song_id: str, parent: Take, count: int, edit: dict[str, Any], status: str
+    ) -> tuple[Song, list[Take]]:
+        created: list[Take] = []
+
+        def add(s: Song) -> None:
+            pending = sum(t.status in BUSY for t in s.takes)
+            if pending + count > MAX_PENDING:
+                raise ProjectError(f"{pending} takes are already waiting; wait for them to finish")
+            for _ in range(count):
+                n = s.next_take_number
+                s.next_take_number += 1
+                take = Take(
+                    id=f"t{n:08x}", number=n, seed=s.brief.seed + n - 1, engine=self.base.backend,
+                    caption=parent.caption, key=parent.key, bpm=parent.bpm, kind="song",
+                    bars=parent.bars, structure=parent.structure, grid=parent.grid,
+                    split=parent.split, parent=parent.id, edit=dict(edit), status=status,  # type: ignore[arg-type]
+                )  # fmt: skip
+                s.takes.append(take)
+                created.append(take)
+
+        return self.store.update(song_id, add), created
+
+    # -- repaint ---------------------------------------------------------------------------------
+    def edit(
+        self,
+        song_id: str,
+        take_id: str,
+        preset_id: str | None,
+        prompt: str,
+        start_bar: int,
+        end_bar: int,
+        lanes: list[str] | None,
+        count: int,
+    ) -> Song:
+        song = self.store.load(song_id)
+        parent = self._base_take(song, take_id)
+        assert parent.bars and parent.bpm
+        preset = PRESET_BY_ID.get(preset_id or "free_text")
+        if preset is None:
+            raise ProjectError("unknown preset")
+        if not preset.available:
+            raise ProjectError(f"{preset.label} {preset.why}")
+        if preset.job != "repaint":
+            raise ProjectError("that preset is not a repaint")
+        if not 1 <= count <= 4:
+            raise ProjectError("takes per edit must be 1 to 4")
+        region = resolve_region(
+            preset, start_bar, end_bar, section_end_for(song, start_bar), parent.bars
+        )
+        target = self._check_lanes(lanes or list(preset.lanes))
+        text, removed = (
+            filter_text(prompt.strip(), song.brief.subgenre) if prompt.strip() else ("", [])
+        )
+        if preset.id == "free_text" and not text:
+            raise ProjectError("describe what you want changed")
+        phrase = ", ".join(x for x in (preset.phrase, text) if x)
+        window = window_for(region, parent.bars)
+        edit = {
+            "kind": "repaint", "preset": preset.id, "label": preset.label,
+            "start_bar": region.start, "end_bar": region.end, "lanes": target,
+            "prompt": phrase, "removed": removed,
+        }  # fmt: skip
+        src = self._write_source(song_id, parent, window)
+        updated, created = self._new_takes(song_id, parent, count, edit, "queued")
+        with self._lock:
+            self._sources[src] = len(created)
+        bar_s = 240.0 / parent.bpm
+        spec_base = {
+            "prompt": f"{parent.caption}, {phrase}", "lyrics": INSTRUMENTAL_LYRICS,
+            "duration_s": window.bars * bar_s, "bpm": parent.bpm, "key": parent.key,
+            "source_audio": src,
+            "start_s": (region.start - window.start) * bar_s,
+            "end_s": (region.end - window.start + 1) * bar_s,
+        }  # fmt: skip
+        for take in created:
+            spec = JobSpec(
+                JobType.REPAINT, seed=take.seed, label=f"{song_id}/{take.id}", **spec_base
+            )
+            self.base.jobs.submit(
+                self.base.backend,
+                spec,
+                out_dir=self.store.audio_dir(song_id) / "_tmp",
+                before=lambda: self.base.manager.ensure(self.base.backend),
+                on_start=lambda _r, t=take: self.base._mark(song_id, t.id, status="running"),
+                on_done=lambda r, t=take: self._finish(song_id, parent, t, window, src, r),
+            )
+        return updated
+
+    def _write_source(self, song_id: str, parent: Take, window: Region) -> Path:
+        lanes, sr = self._lane_audio(song_id, parent)
+        mix = lanes["drums"] + lanes["music"]
+        n = len(mix)
+        a = bar_sample(window.start, n, parent.bars or 1)
+        b = bar_sample(window.end + 1, n, parent.bars or 1)
+        folder = self.store.audio_dir(song_id) / "_tmp"
+        folder.mkdir(parents=True, exist_ok=True)
+        path = (
+            folder / f"edit-src-{parent.id}-{window.start}-{window.end}-{uuid.uuid4().hex[:8]}.wav"
+        )
+        sf.write(str(path), np.clip(mix[a:b], -1.0, 1.0), sr, subtype="PCM_24")
+        return path
+
+    def _release_source(self, src: Path) -> None:
+        with self._lock:
+            left = self._sources.get(src, 1) - 1
+            if left <= 0:
+                self._sources.pop(src, None)
+                src.unlink(missing_ok=True)
+            else:
+                self._sources[src] = left
+
+    def _finish(
+        self, song_id: str, parent: Take, take: Take, window: Region, src: Path, record: JobRecord
+    ) -> None:
+        result = record.result
+        assert result is not None
+        if result.status != "ok" or not result.outputs:
+            self.base._mark(
+                song_id, take.id, status="failed", seconds=result.seconds,
+                error=result.error or "the engine returned no audio",
+            )  # fmt: skip
+            self._release_source(src)
+            return
+        raw = self.store.audio_dir(song_id) / f"take-{take.id}-raw{Path(result.outputs[0]).suffix}"
+        try:
+            raw.parent.mkdir(parents=True, exist_ok=True)
+            shutil.move(result.outputs[0], str(raw))
+        except OSError as exc:
+            self.base._mark(song_id, take.id, status="failed", error=f"could not save audio: {exc}")
+            self._release_source(src)
+            return
+        self.base._mark(song_id, take.id, status="processing", seconds=result.seconds)
+        self.base._post.submit(self._postprocess, song_id, parent, take, window, src, raw, result)
+
+    def _postprocess(
+        self,
+        song_id: str,
+        parent: Take,
+        take: Take,
+        window: Region,
+        src: Path,
+        raw: Path,
+        result: Any,
+    ) -> None:
+        try:
+            assert take.edit and parent.bars
+            lanes, sr = self._lane_audio(song_id, parent)
+            n = len(lanes["drums"])
+            region = Region(take.edit["start_bar"], take.edit["end_bar"])
+            w0 = bar_sample(window.start, n, parent.bars)
+            w1 = bar_sample(window.end + 1, n, parent.bars)
+            s = bar_sample(region.start, n, parent.bars)
+            e = bar_sample(region.end + 1, n, parent.bars)
+
+            new, nsr = _read(raw)
+            new = _to_sr(_stereo(new), nsr, sr)
+            report: dict[str, Any] = {}
+            want = w1 - w0
+            if abs(len(new) - want) > sr * 0.05:
+                report["length_note"] = (
+                    f"the engine returned {len(new) / sr:.2f} s for {want / sr:.2f} s of window"
+                )
+            new = new[:want] if len(new) >= want else np.pad(new, ((0, want - len(new)), (0, 0)))
+
+            old_mix = (lanes["drums"] + lanes["music"])[w0:w1]
+            # context = the window without the region, which the engine was told to keep
+            ctx = np.zeros(len(old_mix), dtype=bool)
+            ctx[: s - w0] = True
+            ctx[e - w0 :] = True
+            report["context_s"] = round(float(ctx.sum()) / sr, 2)
+            shift_ms, match = 0.0, 0.0
+            if ctx.sum() >= sr // 2:
+                # compare the longer of the two context stretches, which the engine should have kept
+                before, after = s - w0, w1 - e
+                if before >= after:
+                    a_old, a_new = old_mix[:before], new[:before]
+                else:
+                    a_old, a_new = old_mix[e - w0 :], new[e - w0 :]
+                lag, match = measure_shift(a_old, a_new, sr)
+                if match >= MIN_MATCH and MIN_SHIFT_MS <= abs(lag) * 1000 <= MAX_SHIFT_MS:
+                    new = shift_audio(new, -int(round(lag * sr)))
+                    shift_ms = lag * 1000
+                gain = level_gain(old_mix[ctx], new[ctx])
+                new = (new * gain).astype("float32")
+                report["gain_db"] = round(float(20 * np.log10(gain)), 2)
+            report.update(shift_ms=round(shift_ms, 1), timing_match=round(float(match), 2))
+
+            split = split_drums_music(new, sr)
+            parts = {"drums": split.drums, "music": split.music}
+            out = {}
+            for name in LANES:
+                out[name] = (
+                    splice(lanes[name], parts[name], w0, s, e, sr)
+                    if name in take.edit["lanes"]
+                    else lanes[name]
+                )
+            self._save(
+                song_id,
+                take,
+                out,
+                sr,
+                {"edit": {**take.edit, **report}, "notes": list(result.notes)},
+            )
+            raw.unlink(missing_ok=True)
+        except Exception as exc:  # noqa: BLE001
+            log.exception("studio edit failed for take %s", take.id)
+            self.base._mark(song_id, take.id, status="failed", error=f"edit failed: {exc}")
+        finally:
+            self._release_source(src)
+
+    def _save(
+        self, song_id: str, take: Take, lanes: dict[str, np.ndarray], sr: int, extra: dict[str, Any]
+    ) -> None:
+        folder = self.store.audio_dir(song_id)
+        files = {}
+        for name in LANES:
+            path = folder / f"take-{take.id}-{name}.flac"
+            write_flac(path, lanes[name], sr)
+            files[name] = f"audio/{path.name}"
+        mix = np.clip(lanes["drums"] + lanes["music"], -1.0, 1.0)
+        mix_path = folder / f"take-{take.id}.flac"
+        write_flac(mix_path, mix, sr)
+        edit = {**(take.edit or {}), **extra.pop("edit", {})}
+        fields = {
+            "file": f"audio/{mix_path.name}", "lanes": files, "duration_s": len(mix) / sr,
+            "edit": edit, "analysis": extra,
+        }  # fmt: skip
+        self.base._mark(song_id, take.id, status="processing", **fields)
+        # render now, so playing or switching to this take is instant
+        try:
+            song = self.store.load(song_id)
+            self.renderer.render_path(song, song.take(take.id))
+        except Exception as exc:  # noqa: BLE001 - it renders on demand anyway
+            log.warning("could not pre-render take %s: %s", take.id, exc)
+        self.base._mark(song_id, take.id, status="ok")
+
+    # -- copy from another section ---------------------------------------------------------------
+    def copy_section(
+        self,
+        song_id: str,
+        take_id: str,
+        source_start: int,
+        target_start: int,
+        bars: int,
+        lanes: list[str] | None,
+    ) -> Song:
+        song = self.store.load(song_id)
+        parent = self._base_take(song, take_id)
+        assert parent.bars
+        target = self._check_lanes(lanes or list(LANES))
+        src, dst = (
+            Region(source_start, source_start + bars - 1),
+            Region(target_start, target_start + bars - 1),
+        )
+        for r in (src, dst):
+            try:
+                r.check(parent.bars)
+            except ValueError as exc:
+                raise ProjectError(str(exc)) from None
+        if not (src.end < dst.start or dst.end < src.start):
+            raise ProjectError("the two bar ranges overlap")
+        edit = {
+            "kind": "copy", "preset": "copy_section", "label": "Copy from another section",
+            "start_bar": dst.start, "end_bar": dst.end, "lanes": target,
+            "source_start": src.start, "source_end": src.end, "prompt": "", "removed": [],
+        }  # fmt: skip
+        updated, [take] = self._new_takes(song_id, parent, 1, edit, "processing")
+        try:
+            lanes_audio, sr = self._lane_audio(song_id, parent)
+            n = len(lanes_audio["drums"])
+            ss = bar_sample(src.start, n, parent.bars)
+            ds, de = bar_sample(dst.start, n, parent.bars), bar_sample(dst.end + 1, n, parent.bars)
+            m = de - ds  # same bar count, so the lengths differ by a sample of rounding at most
+            h = max(1, int(sr * XFADE_MS / 2000))
+            out = {}
+            for name in LANES:
+                x = lanes_audio[name]
+                if name not in target:
+                    out[name] = x
+                    continue
+                # the piece runs half a fade beyond the source on both sides, so the join is a
+                # real crossfade between the old audio and the source's neighbours
+                lo = h if ss - h >= 0 and ds - h >= 0 else 0
+                hi = h if ss + m + h <= n and de + h <= n else 0
+                piece = x[ss - lo : ss + m + hi]
+                out[name] = splice(x, piece, ds - lo, ds, de, sr)
+            self._save(song_id, take, out, sr, {"edit": {}, "notes": []})
+        except Exception as exc:  # noqa: BLE001
+            self.base._mark(song_id, take.id, status="failed", error=f"copy failed: {exc}")
+            raise ProjectError(f"copy failed: {exc}") from None
+        return self.store.load(song_id)
+
+
+__all__ = ["CONTEXT_BARS", "LANE_LABELS", "PRESETS", "StudioService", "preset_summary"]

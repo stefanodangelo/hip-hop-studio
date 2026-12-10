@@ -11,6 +11,8 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from .tempomap import TempoMap
+
 CONTEXT_BARS = 1  # bars of the song the engine hears on each side of the region
 MAX_REGION_BARS = 16
 XFADE_MS = 24.0  # crossfade centred on a bar line
@@ -36,14 +38,35 @@ class Region:
             raise ValueError(f"edit at most {MAX_REGION_BARS} bars at a time (this is {self.bars})")
 
 
-def window_for(region: Region, total_bars: int, context: int = CONTEXT_BARS) -> Region:
-    """The region plus its context bars, cut off at the song's ends."""
-    return Region(max(1, region.start - context), min(total_bars, region.end + context))
+def window_for(
+    region: Region,
+    total_bars: int,
+    context: int = CONTEXT_BARS,
+    tempo: TempoMap | None = None,
+) -> Region:
+    """The region plus its context bars, cut off at the song's ends. After a beat switch the
+    window also stops at the switch, because the engine takes one tempo per job, and a region may
+    not cross a switch at all."""
+    first, last = 1, total_bars
+    if tempo is not None:
+        crossing = tempo.switches_in(region.start, region.end)
+        if crossing:
+            raise ValueError(
+                f"bars {region.start}–{region.end} cross the beat switch at bar {crossing[0]}: "
+                "edit each side on its own"
+            )
+        first, last = tempo.segment(region.start)
+    return Region(max(first, region.start - context), min(last, region.end + context))
 
 
-def bar_sample(bar: int, total_samples: int, total_bars: int) -> int:
+def bar_sample(bar: int, total_samples: int, total_bars: int | TempoMap) -> int:
     """Sample where the 1-based bar starts; bar total_bars + 1 is the end. Same rounding as
-    fx.Timeline, so edits and events agree on where a bar line is."""
+    fx.Timeline, so edits and events agree on where a bar line is. With a tempo map the bars are
+    not all the same length; a plain bar count means one tempo."""
+    if isinstance(total_bars, TempoMap):
+        if total_bars.uniform_bpm is None:
+            return total_bars.bar_sample(bar, total_samples)
+        total_bars = total_bars.bars  # one tempo: the plain formula, so positions never change
     return int(round((bar - 1) * total_samples / total_bars))
 
 

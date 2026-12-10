@@ -21,6 +21,7 @@ from .arrangement import (
     template,
 )
 from .banned import filter_text
+from .beat_switch import BeatSwitchService, SwitchSpec
 from .brief import MAX_INSTRUMENTS, Brief
 from .config import Settings
 from .engine_manager import EngineManager
@@ -161,6 +162,7 @@ def build_router(
     samples: SampleService,
 ) -> APIRouter:
     router = APIRouter(prefix="/api")
+    switcher = BeatSwitchService(studio)
 
     def guard(fn):  # noqa: ANN001, ANN202 - tiny error-mapping helper
         try:
@@ -364,6 +366,10 @@ def build_router(
                 req.count,
             )
         )  # fmt: skip
+
+    @router.post("/projects/{song_id}/takes/{take_id}/beat-switch", status_code=202)
+    def beat_switch(song_id: str, take_id: str, req: SwitchSpec) -> Song:
+        return guard(lambda: switcher.switch(song_id, take_id, req))
 
     @router.post("/projects/{song_id}/takes/{take_id}/copy", status_code=201)
     def copy_section(song_id: str, take_id: str, req: CopyRequest) -> Song:

@@ -89,9 +89,9 @@ PRESETS: tuple[StudioPreset, ...] = (
     ),
     StudioPreset(
         "beat_switch",
-        "Beat switch here",
+        "Switch up the beat here",
         "Repaints from the selection's first bar to the end of its section: new drums and music, "
-        "same tempo and key.",
+        "same tempo and key. For a new subgenre, key or tempo use Beat switch.",
         ("drums", "music"),
         "to_section_end",
         "beat switch, new drum pattern and a different feel, same key and tempo",
@@ -323,7 +323,13 @@ class StudioService:
         return [x for x in allowed if x in lanes]
 
     def _new_takes(
-        self, song_id: str, parent: Take, count: int, edit: dict[str, Any], status: str
+        self,
+        song_id: str,
+        parent: Take,
+        count: int,
+        edit: dict[str, Any],
+        status: str,
+        extra: dict[str, Any] | None = None,
     ) -> tuple[Song, list[Take]]:
         created: list[Take] = []
 
@@ -337,9 +343,11 @@ class StudioService:
                 take = Take(
                     id=f"t{n:08x}", number=n, seed=s.brief.seed + n - 1, engine=self.base.backend,
                     caption=parent.caption, key=parent.key, bpm=parent.bpm, kind="song",
-                    bars=parent.bars, structure=parent.structure, grid=parent.grid,
+                    tempo_map=parent.tempo_map, bars=parent.bars, structure=parent.structure, grid=parent.grid,
                     split=parent.split, parent=parent.id, edit=dict(edit), status=status,  # type: ignore[arg-type]
                 )  # fmt: skip
+                for k, v in (extra or {}).items():
+                    setattr(take, k, v)
                 s.takes.append(take)
                 created.append(take)
 
@@ -379,7 +387,10 @@ class StudioService:
         if preset.id == "free_text" and not text:
             raise ProjectError("describe what you want changed")
         phrase = ", ".join(x for x in (preset.phrase, text) if x)
-        window = window_for(region, parent.bars)
+        try:
+            window = window_for(region, parent.bars, tempo=parent.tempo)
+        except ValueError as exc:
+            raise ProjectError(str(exc)) from None
         edit = {
             "kind": "repaint", "preset": preset.id, "label": preset.label,
             "start_bar": region.start, "end_bar": region.end, "lanes": target,
@@ -389,13 +400,15 @@ class StudioService:
         updated, created = self._new_takes(song_id, parent, count, edit, "queued")
         with self._lock:
             self._sources[src] = len(created)
-        bar_s = 240.0 / parent.bpm
+        tempo = parent.tempo
+        w0_s = tempo.start_s(window.start)
         spec_base = {
             "prompt": f"{parent.caption}, {phrase}", "lyrics": INSTRUMENTAL_LYRICS,
-            "duration_s": window.bars * bar_s, "bpm": parent.bpm, "key": parent.key,
+            "duration_s": tempo.start_s(window.end + 1) - w0_s,
+            "bpm": round(tempo.bpm_at(region.start)), "key": parent.key,
             "source_audio": src,
-            "start_s": (region.start - window.start) * bar_s,
-            "end_s": (region.end - window.start + 1) * bar_s,
+            "start_s": tempo.start_s(region.start) - w0_s,
+            "end_s": tempo.start_s(region.end + 1) - w0_s,
         }  # fmt: skip
         for take in created:
             spec = JobSpec(
@@ -415,8 +428,8 @@ class StudioService:
         lanes, sr = self._lane_audio(song_id, parent)
         mix = beat_mix(lanes)
         n = len(mix)
-        a = bar_sample(window.start, n, parent.bars or 1)
-        b = bar_sample(window.end + 1, n, parent.bars or 1)
+        a = bar_sample(window.start, n, parent.tempo)
+        b = bar_sample(window.end + 1, n, parent.tempo)
         folder = self.store.audio_dir(song_id) / "_tmp"
         folder.mkdir(parents=True, exist_ok=True)
         path = (
@@ -472,10 +485,10 @@ class StudioService:
             lanes, sr = self._lane_audio(song_id, parent)
             n = len(lanes["drums"])
             region = Region(take.edit["start_bar"], take.edit["end_bar"])
-            w0 = bar_sample(window.start, n, parent.bars)
-            w1 = bar_sample(window.end + 1, n, parent.bars)
-            s = bar_sample(region.start, n, parent.bars)
-            e = bar_sample(region.end + 1, n, parent.bars)
+            w0 = bar_sample(window.start, n, parent.tempo)
+            w1 = bar_sample(window.end + 1, n, parent.tempo)
+            s = bar_sample(region.start, n, parent.tempo)
+            e = bar_sample(region.end + 1, n, parent.tempo)
 
             new, nsr = _read(raw)
             new = _to_sr(_stereo(new), nsr, sr)
@@ -587,6 +600,13 @@ class StudioService:
                 raise ProjectError(str(exc)) from None
         if not (src.end < dst.start or dst.end < src.start):
             raise ProjectError("the two bar ranges overlap")
+        tempo = parent.tempo
+        if (
+            tempo.switches_in(src.start, src.end)
+            or tempo.switches_in(dst.start, dst.end)
+            or tempo.bpm_at(src.start) != tempo.bpm_at(dst.start)
+        ):
+            raise ProjectError("those bars are at different tempos because of the beat switch")
         edit = {
             "kind": "copy", "preset": "copy_section", "label": "Copy from another section",
             "start_bar": dst.start, "end_bar": dst.end, "lanes": target,
@@ -599,8 +619,8 @@ class StudioService:
         try:
             lanes_audio, sr = self._lane_audio(song_id, parent)
             n = len(lanes_audio["drums"])
-            ss = bar_sample(src.start, n, parent.bars)
-            ds, de = bar_sample(dst.start, n, parent.bars), bar_sample(dst.end + 1, n, parent.bars)
+            ss = bar_sample(src.start, n, parent.tempo)
+            ds, de = bar_sample(dst.start, n, parent.tempo), bar_sample(dst.end + 1, n, parent.tempo)
             m = de - ds  # same bar count, so the lengths differ by a sample of rounding at most
             h = max(1, int(sr * XFADE_MS / 2000))
             out = {}

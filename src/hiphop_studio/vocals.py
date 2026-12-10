@@ -300,7 +300,7 @@ class VocalService:
         try:
             lanes, sr = self.studio._lane_audio(song_id, parent)
             n = len(lanes["drums"])
-            s, e = bar_sample(start_bar, n, parent.bars), bar_sample(end_bar + 1, n, parent.bars)
+            s, e = bar_sample(start_bar, n, parent.tempo), bar_sample(end_bar + 1, n, parent.tempo)
             silence = np.zeros_like(lanes[layer])
             lanes[layer] = splice(lanes[layer], silence, 0, s, e, sr)
             self.studio._save(song_id, take, lanes, sr, {"edit": {}, "notes": []})
@@ -331,7 +331,7 @@ class VocalService:
             n = len(lanes["drums"])
             data, asr = read_audio_any(path)
             clip = to_stereo(data, asr, sr) * 10 ** (gain_db / 20)
-            s = bar_sample(start_bar, n, parent.bars)
+            s = bar_sample(start_bar, n, parent.tempo)
             lead = np.zeros((n, 2), dtype="float32")
             m = min(len(clip), n - s)
             lead[s : s + m] = clip[:m]
@@ -475,21 +475,26 @@ class VocalService:
     ) -> list[str]:
         assert parent.bars and parent.bpm
         n = len(lanes["drums"])
-        s, e = bar_sample(step.start, n, parent.bars), bar_sample(step.end + 1, n, parent.bars)
+        s, e = bar_sample(step.start, n, parent.tempo), bar_sample(step.end + 1, n, parent.tempo)
         if step.copy_from:
             a, b = step.copy_from
-            ss = bar_sample(a, n, parent.bars)
+            ss = bar_sample(a, n, parent.tempo)
             piece = lanes[step.target][ss : ss + (e - s)]
             lanes[step.target] = splice(lanes[step.target], piece, s, s, e, sr)
             return [f"copied from bars {a}–{b}"]
 
         region = Region(step.start, step.end)
-        window = window_for(region, parent.bars)
+        try:
+            window = window_for(region, parent.bars, tempo=parent.tempo)
+        except ValueError as exc:
+            raise ProjectError(str(exc)) from None
         w0, w1 = (
-            bar_sample(window.start, n, parent.bars),
-            bar_sample(window.end + 1, n, parent.bars),
+            bar_sample(window.start, n, parent.tempo),
+            bar_sample(window.end + 1, n, parent.tempo),
         )
-        bar_s = 240.0 / parent.bpm
+        tempo = parent.tempo
+        w0_s = tempo.start_s(window.start)
+        bpm_here = round(tempo.bpm_at(region.start))
         src_mix = self._source_mix(lanes, step)[w0:w1]
         folder = self.store.audio_dir(song_id) / "_tmp"
         folder.mkdir(parents=True, exist_ok=True)
@@ -502,10 +507,10 @@ class VocalService:
         )
         prompt = ", ".join(x for x in (caption, voice, step.detail) if x)
         common = {
-            "prompt": prompt, "lyrics": step.lyrics, "duration_s": window.bars * bar_s,
-            "bpm": parent.bpm, "key": parent.key, "seed": self.base_seed(song_id) + k,
-            "start_s": (region.start - window.start) * bar_s,
-            "end_s": (region.end - window.start + 1) * bar_s,
+            "prompt": prompt, "lyrics": step.lyrics, "duration_s": tempo.start_s(window.end + 1) - w0_s,
+            "bpm": bpm_here, "key": parent.key, "seed": self.base_seed(song_id) + k,
+            "start_s": tempo.start_s(region.start) - w0_s,
+            "end_s": tempo.start_s(region.end + 1) - w0_s,
         }  # fmt: skip
         outputs: list[Path] = []
         try:
@@ -516,7 +521,7 @@ class VocalService:
                 )  # fmt: skip
                 spec = JobSpec(
                     JobType.EXTRACT, track=track, model="base", source_audio=Path(mid),
-                    duration_s=common["duration_s"], bpm=parent.bpm, seed=common["seed"],
+                    duration_s=common["duration_s"], bpm=bpm_here, seed=common["seed"],
                     label=f"extract/{track}",
                 )  # fmt: skip
                 outputs.append(Path(self._job(song_id, take, spec)))

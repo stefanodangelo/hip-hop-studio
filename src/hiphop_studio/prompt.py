@@ -1,0 +1,101 @@
+"""Turn a Brief into what the engine receives: caption, lyrics, BPM, key and length.
+
+Deterministic on purpose. The first workflow let an LLM write the caption, so the same brief gave
+different music per seed. Here the same brief always gives the same caption."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+from .banned import filter_text, find_banned
+from .brief import Brief
+from .jobs import bar_seconds
+from .phrases import (
+    BACKBEAT_PHRASE,
+    BASS_PHRASE,
+    DEFAULT_ROOT,
+    DRUM_TEXTURE,
+    GENRE_PHRASE,
+    HATS_PHRASE,
+    INSTRUMENTS,
+    PRESETS,
+    PRODUCTION_PHRASE,
+    feel_phrase,
+    groove_phrase,
+    key_colour_phrase,
+)
+
+SKETCH_BARS = 16  # a sketch is 16 bars, whatever the loop length
+INSTRUMENTAL_LYRICS = "[Instrumental]"
+
+
+@dataclass(frozen=True)
+class EnginePrompt:
+    caption: str
+    lyrics: str
+    bpm: int
+    key: str
+    duration_s: float
+    removed: list[str] = field(default_factory=list)  # banned words dropped from the free text
+
+
+def key_for(brief: Brief) -> str:
+    root = brief.key_root or DEFAULT_ROOT.get(brief.subgenre, "F")
+    return f"{root} {'minor' if brief.is_minor else 'major'}"
+
+
+def instrument_phrases(brief: Brief) -> list[str]:
+    out: list[str] = []
+    for inst in brief.instruments:
+        phrase = INSTRUMENTS[inst].for_subgenre(brief.subgenre)
+        out.append(f"lead: {phrase}" if inst == brief.lead else f"backing: {phrase}")
+    return out
+
+
+def build_prompt(brief: Brief) -> EnginePrompt:
+    notes, removed = filter_text(brief.notes, brief.subgenre) if brief.notes else ("", [])
+    parts = [
+        GENRE_PHRASE[brief.subgenre],
+        feel_phrase(brief.bpm, brief.feel, brief.backbeat),
+        key_colour_phrase(brief.key_colour, brief.subgenre),
+        groove_phrase(brief.swing),
+        BACKBEAT_PHRASE[brief.backbeat],
+        *([DRUM_TEXTURE[brief.subgenre]] if brief.subgenre in DRUM_TEXTURE else []),
+        *[HATS_PHRASE[h] for h in brief.hats],
+        *[BASS_PHRASE[b] for b in brief.bass808],
+        *instrument_phrases(brief),
+        PRODUCTION_PHRASE[brief.subgenre],
+        f"repeating {brief.loop_bars}-bar loop",
+        *([notes] if notes else []),
+        "instrumental, no vocals",
+    ]
+    caption = ", ".join(p for p in parts if p)
+    leftover = find_banned(caption, brief.subgenre)
+    if leftover:  # a table entry is wrong: fail loudly instead of sending it to the model
+        raise ValueError(f"phrase tables produced banned words: {', '.join(leftover)}")
+    return EnginePrompt(
+        caption=caption,
+        lyrics=INSTRUMENTAL_LYRICS,
+        bpm=brief.bpm,
+        key=key_for(brief),
+        duration_s=round(SKETCH_BARS * bar_seconds(brief.bpm), 2),
+        removed=removed,
+    )
+
+
+def preset_brief(subgenre: str) -> Brief:
+    p = PRESETS[subgenre]
+    return Brief(
+        subgenre=subgenre,  # type: ignore[arg-type]
+        bpm=p.bpm,
+        feel=p.feel,  # type: ignore[arg-type]
+        swing=p.swing,
+        key_colour=p.key_colour,  # type: ignore[arg-type]
+        key_root=p.key_root,  # type: ignore[arg-type]
+        backbeat=p.backbeat,  # type: ignore[arg-type]
+        hats=list(p.hats),  # type: ignore[arg-type]
+        bass808=list(p.bass808),  # type: ignore[arg-type]
+        instruments=list(p.instruments),
+        lead=p.instruments[0] if p.instruments else None,
+        loop_bars=p.loop_bars,  # type: ignore[arg-type]
+    )

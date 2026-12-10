@@ -22,8 +22,16 @@ EventType = Literal[
     "producer_tag",
 ]
 Lane = Literal["drums", "music"]
-LANES: tuple[str, ...] = ("drums", "music")
-LANE_LABELS = {"drums": "Drums + 808", "music": "Music"}
+LANES: tuple[str, ...] = ("drums", "music")  # the beat lanes: what events and beat edits touch
+VOCAL_LANES: tuple[str, ...] = ("lead", "adlibs", "vocalisms")  # R4
+ALL_LANES: tuple[str, ...] = LANES + VOCAL_LANES
+LANE_LABELS = {
+    "drums": "Drums + 808",
+    "music": "Music",
+    "lead": "Lead vocal",
+    "adlibs": "Ad-libs",
+    "vocalisms": "Vocalisms",
+}
 
 MAX_TOTAL_BARS = 128
 BEATS_PER_BAR = 4
@@ -89,6 +97,51 @@ def new_id() -> str:
     return secrets.token_hex(4)
 
 
+LeadDelivery = Literal["flow", "energy", "double"]
+AdlibDensity = Literal["sparse", "busy"]
+AdlibDelivery = Literal["echo", "call_response", "hype"]
+VocalismKind = Literal["ooh", "hum", "chant", "chop"]
+VocalismDelivery = Literal["dry", "airy", "pitch_up", "pitch_down"]
+
+
+class LeadPlan(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    on: bool = False
+    lyrics: str = Field("", max_length=2000)
+    delivery: LeadDelivery = "flow"
+    same_as: str | None = None  # id of an earlier section whose lead is copied here
+
+
+class AdlibPlan(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    on: bool = False
+    cue: str = Field("", max_length=200)  # words to use, for example "yeah, uh, skrrt"
+    density: AdlibDensity = "sparse"
+    delivery: AdlibDelivery = "hype"
+    same_as: str | None = None
+
+
+class VocalismPlan(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    on: bool = False
+    kind: VocalismKind = "ooh"
+    delivery: VocalismDelivery = "dry"
+    same_as: str | None = None
+
+
+class SectionVocals(BaseModel):
+    """What each vocal layer does in one section. Layers are only used if the Brief has them."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    lead: LeadPlan = Field(default_factory=LeadPlan)
+    adlibs: AdlibPlan = Field(default_factory=AdlibPlan)
+    vocalisms: VocalismPlan = Field(default_factory=VocalismPlan)
+
+
 class Section(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -96,6 +149,7 @@ class Section(BaseModel):
     kind: SectionKind
     bars: int = Field(ge=1, le=64)
     name: str = Field("", max_length=40)
+    vocals: SectionVocals = Field(default_factory=SectionVocals)
 
 
 class Event(BaseModel):
@@ -165,6 +219,17 @@ class Arrangement(BaseModel):
 
     sections: list[Section] = Field(default_factory=list)
     events: list[Event] = Field(default_factory=list)
+    levels: dict[str, float] = Field(default_factory=dict)  # lane level in dB, applied at render
+
+    @field_validator("levels")
+    @classmethod
+    def _levels(cls, v: dict[str, float]) -> dict[str, float]:
+        for lane, db in v.items():
+            if lane not in ALL_LANES:
+                raise ValueError(f"unknown lane {lane!r}")
+            if not -24.0 <= db <= 12.0:
+                raise ValueError("lane levels are -24 to +12 dB")
+        return v
 
     @property
     def total_bars(self) -> int:

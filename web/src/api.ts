@@ -44,10 +44,10 @@ export const api = {
   generateSong: (id: string, takes: number) =>
     call<Song>(`/projects/${id}/generate-song`, json("POST", { takes })),
   assets: (id: string) => call<Asset[]>(`/projects/${id}/assets`),
-  uploadAsset: async (id: string, file: File): Promise<Asset> => {
+  uploadAsset: async (id: string, file: File, kind: "tag" | "vocal" = "tag"): Promise<Asset> => {
     const form = new FormData();
     form.append("file", file);
-    const res = await fetch(`/api/projects/${id}/assets`, { method: "POST", body: form });
+    const res = await fetch(`/api/projects/${id}/assets?kind=${kind}`, { method: "POST", body: form });
     const body = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(typeof body.detail === "string" ? body.detail : res.statusText);
     return body as Asset;
@@ -69,6 +69,21 @@ export const api = {
     takeId: string,
     body: { source_start: number; target_start: number; bars: number; lanes: string[] },
   ) => call<Song>(`/projects/${id}/takes/${takeId}/copy`, json("POST", body)),
+  makeVocals: (
+    id: string,
+    takeId: string,
+    body: { layer?: string; preset?: string; start_bar?: number; end_bar?: number; count?: number },
+  ) => call<Song>(`/projects/${id}/takes/${takeId}/vocals`, json("POST", body)),
+  clearVocals: (
+    id: string,
+    takeId: string,
+    body: { layer: string; start_bar: number; end_bar: number },
+  ) => call<Song>(`/projects/${id}/takes/${takeId}/vocals/clear`, json("POST", body)),
+  ownLead: (
+    id: string,
+    takeId: string,
+    body: { asset: string; start_bar: number; gain_db: number },
+  ) => call<Song>(`/projects/${id}/takes/${takeId}/own-lead`, json("POST", body)),
   stemsUrl: (id: string, takeId: string) => `/api/projects/${id}/takes/${takeId}/stems`,
   engineStop: () => call<Meta["engine"]>("/engine/stop", json("POST")),
   audioUrl: (id: string, takeId: string, v = "") =>

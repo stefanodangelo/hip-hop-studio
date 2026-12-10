@@ -17,7 +17,7 @@ import numpy as np
 import pyloudnorm as pyln
 import soundfile as sf
 
-from .arrangement import LANE_LABELS, LANES, Event
+from .arrangement import ALL_LANES, LANE_LABELS, Event
 from .fx import Timeline, apply_events
 
 TARGET_LUFS = -14.0
@@ -51,11 +51,15 @@ def render(
     sr: int,
     assets: dict[str, np.ndarray] | None = None,
     normalise: bool = True,
+    levels: dict[str, float] | None = None,
 ) -> Rendered:
     total = len(lanes["drums"])
     tl = Timeline(total, bars, sr)
     processed = apply_events(lanes, events, tl, assets)
-    mix = sum(processed[k] for k in LANES)
+    for lane, db in (levels or {}).items():  # the mixer: a level per lane, vocals most of all
+        if lane in processed and db:
+            processed[lane] = processed[lane] * 10 ** (db / 20)
+    mix = sum(processed.values())
     gain_db, lufs = loudness_gain_db(mix, sr) if normalise else (0.0, None)
     if gain_db:
         g = 10 ** (gain_db / 20)
@@ -74,8 +78,15 @@ def render(
     )
 
 
-def render_key(events: list[Event], bars: int, normalise: bool, lane_files: list[Path]) -> str:
+def render_key(
+    events: list[Event],
+    bars: int,
+    normalise: bool,
+    lane_files: list[Path],
+    levels: dict[str, float] | None = None,
+) -> str:
     payload = {
+        "levels": sorted((levels or {}).items()),
         "events": sorted((e.model_dump() for e in events), key=lambda d: d["id"]),
         "bars": bars,
         "normalise": normalise,
@@ -87,10 +98,12 @@ def render_key(events: list[Event], bars: int, normalise: bool, lane_files: list
 def read_lanes(paths: dict[str, Path]) -> tuple[dict[str, np.ndarray], int]:
     lanes: dict[str, np.ndarray] = {}
     sr = 0
-    for name in LANES:
-        data, sr = sf.read(str(paths[name]), dtype="float32", always_2d=True)
-        lanes[name] = data
-    return lanes, sr
+    for name in ALL_LANES:
+        if name in paths:
+            data, sr = sf.read(str(paths[name]), dtype="float32", always_2d=True)
+            lanes[name] = data
+    n = min(len(v) for v in lanes.values())
+    return {k: v[:n] for k, v in lanes.items()}, sr
 
 
 def write_flac(path: Path, audio: np.ndarray, sr: int) -> None:
@@ -99,7 +112,7 @@ def write_flac(path: Path, audio: np.ndarray, sr: int) -> None:
 
 
 def stems_zip(rendered: Rendered, sr: int, song_json: str, stem_name: str) -> bytes:
-    """Mix, the two lanes at the same length and start, and song.json, ready for a DAW."""
+    """Mix, every lane at the same length and start, and song.json, ready for a DAW."""
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
 
@@ -109,7 +122,9 @@ def stems_zip(rendered: Rendered, sr: int, song_json: str, stem_name: str) -> by
             z.writestr(name, b.getvalue())
 
         add(f"{stem_name}-mix.wav", rendered.mix)
-        for lane in LANES:
+        for lane in ALL_LANES:
+            if lane not in rendered.lanes:
+                continue
             safe = LANE_LABELS[lane].lower().replace(" + ", "-").replace(" ", "-")
             add(f"stems/{stem_name}-{safe}.wav", rendered.lanes[lane])
         z.writestr("song.json", song_json)

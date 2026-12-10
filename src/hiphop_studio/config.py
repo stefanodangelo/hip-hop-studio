@@ -71,6 +71,11 @@ class Settings:
     acestep_thinking: bool = False
     acestep_track_field: str = "track_name"
     acestep_complete_field: str = "complete_track_classes"
+    vocal_path: str = (
+        "lego"  # "lego" (one job per layer and section) or "extract" (repaint, then extract)
+    )
+    acestep_lead_track: str = "vocals"
+    acestep_backing_track: str = "backing_vocals"
     # App
     engine: str = "acestep-api"  # backend used for beat sketches: "acestep-api" or "comfyui"
     data_dir: Path = REPO_ROOT / "data"
@@ -138,6 +143,9 @@ class Settings:
             acestep_thinking=_flag(get("ACESTEP_THINKING"), d.acestep_thinking),
             acestep_track_field=get("ACESTEP_TRACK_FIELD") or d.acestep_track_field,
             acestep_complete_field=get("ACESTEP_COMPLETE_FIELD") or d.acestep_complete_field,
+            vocal_path=get("VOCAL_PATH") or d.vocal_path,
+            acestep_lead_track=get("ACESTEP_LEAD_TRACK") or d.acestep_lead_track,
+            acestep_backing_track=get("ACESTEP_BACKING_TRACK") or d.acestep_backing_track,
             engine=get("ENGINE") or d.engine,
             data_dir=_path(get("DATA_DIR")) or d.data_dir,
             workflows_dir=_path(get("WORKFLOWS_DIR")) or d.workflows_dir,

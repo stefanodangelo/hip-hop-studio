@@ -1,0 +1,238 @@
+"""`hhs` command line: doctor, comfy inspect/lint, spike run, serve."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import shutil
+import sys
+from datetime import datetime
+from pathlib import Path
+
+import httpx
+
+from .config import Settings
+from .engines import AceStepEngine, ComfyClient, ComfyEngine, EngineError
+from .engines.process import ManagedProcess, acestep_process, comfy_process
+from .engines.templates import lint, load_template
+from .metrics import gpu_info, read_vram_used_mib
+from .spike import Backend, default_jobs, run_spike, select_jobs
+
+# Node classes worth dumping for building the missing ComfyUI templates.
+INSPECT_KEYWORDS = ("acestep", "ace_step", "ace-step", "roformer", "audio", "lego", "repaint")
+
+
+def _status(ok: bool) -> str:
+    return "ok  " if ok else "FAIL"
+
+
+def cmd_doctor(s: Settings) -> int:
+    problems = 0
+
+    def line(ok: bool, text: str) -> None:
+        nonlocal problems
+        problems += 0 if ok else 1
+        print(f"[{_status(ok)}] {text}")
+
+    gpu = gpu_info(s.gpu_index)
+    line(
+        bool(gpu),
+        f"GPU: {gpu.get('name')} {gpu.get('memory_total_mib')} MiB"
+        if gpu
+        else "GPU: nvidia-smi not found",
+    )
+    line(shutil.which("ffmpeg") is not None, "ffmpeg on PATH (needed from R1 for mp3/wav export)")
+
+    line(s.comfy_root is not None and s.comfy_root.is_dir(), f"HHS_COMFY_ROOT = {s.comfy_root}")
+    if s.comfy_root:
+        py = s.comfy_python_path()
+        line(py.exists() or str(py) == sys.executable, f"ComfyUI python: {py}")
+    line(
+        s.acestep_root is not None and s.acestep_root.is_dir(),
+        f"HHS_ACESTEP_ROOT = {s.acestep_root}",
+    )
+
+    comfy_up = _is_up(f"{s.comfy_url}/system_stats")
+    print(
+        f"      ComfyUI at {s.comfy_url}: {'running' if comfy_up else 'not running (spike can start it)'}"
+    )
+    if comfy_up:
+        engine = ComfyEngine(ComfyClient(s.comfy_url), s)
+        print(f"      {json.dumps(engine.describe())}")
+        info = engine.client.object_info()
+        ace = sorted(k for k in info if "acestep" in k.lower() or "ace_step" in k.lower())
+        line(bool(ace), f"ACE-Step nodes in ComfyUI: {', '.join(ace) or 'none'}")
+        for name, issues in engine.preflight().items():
+            errors = [i for i in issues if i.level == "error"]
+            line(
+                not errors,
+                f"template {name}: {len(errors)} errors, {len(issues) - len(errors)} warnings",
+            )
+
+    ace_up = _is_up(f"{s.acestep_url}/health")
+    print(
+        f"      ACE-Step API at {s.acestep_url}: {'running' if ace_up else 'not running (spike can start it)'}"
+    )
+    if ace_up:
+        print(f"      {json.dumps(AceStepEngine(s).describe(), default=str)[:600]}")
+
+    for job_type in ("generate", "repaint", "cover", "lego", "extract", "complete", "separate"):
+        have = (s.workflows_dir / "comfy" / f"{job_type}.json").is_file()
+        print(f"      ComfyUI template {job_type}.json: {'present' if have else 'missing'}")
+    if not s.acestep_base_model:
+        print("      HHS_ACESTEP_BASE_MODEL unset: extract/lego/complete need the base model")
+    return 1 if problems else 0
+
+
+def _is_up(url: str) -> bool:
+    try:
+        return httpx.get(url, timeout=2.0).status_code == 200
+    except httpx.HTTPError:
+        return False
+
+
+def _comfy_engine(s: Settings, manage: bool) -> tuple[ComfyEngine, ManagedProcess | None]:
+    proc = comfy_process(s) if manage else None
+    return ComfyEngine(ComfyClient(s.comfy_url), s), proc
+
+
+def cmd_comfy_inspect(s: Settings, out: Path | None, manage: bool) -> int:
+    engine, proc = _comfy_engine(s, manage)
+    try:
+        if proc:
+            proc.start()
+        info = engine.client.object_info()
+    finally:
+        if proc:
+            proc.stop()
+    picked = {
+        k: v
+        for k, v in info.items()
+        if any(
+            w in k.lower() or w in json.dumps(v.get("category", "")).lower()
+            for w in INSPECT_KEYWORDS
+        )
+    }
+    target = out or (s.data_dir / "comfy_nodes.json")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(json.dumps(picked, indent=2), encoding="utf-8")
+    print(f"{len(picked)} audio-related node classes written to {target}")
+    for name, node in sorted(picked.items()):
+        req = ", ".join((node.get("input", {}).get("required") or {}).keys())
+        print(f"  {name}: {req}")
+    print("\nPaste this file (or the printout) back so the missing templates can be written.")
+    return 0
+
+
+def cmd_comfy_lint(s: Settings, files: list[Path], manage: bool) -> int:
+    engine, proc = _comfy_engine(s, manage)
+    try:
+        if proc:
+            proc.start()
+        info = engine.client.object_info()
+    finally:
+        if proc:
+            proc.stop()
+    targets = files or sorted((s.workflows_dir / "comfy").glob("*.json"))
+    errors = 0
+    for path in targets:
+        issues = lint(load_template(path), info)
+        print(f"{path.name}: {'clean' if not issues else f'{len(issues)} issue(s)'}")
+        for issue in issues:
+            print(f"  {issue}")
+            errors += issue.level == "error"
+    return 1 if errors else 0
+
+
+def cmd_spike(s: Settings, args: argparse.Namespace) -> int:
+    backends: list[Backend] = []
+    manage = not args.no_manage
+    if args.backend in ("comfy", "both"):
+        engine, proc = _comfy_engine(s, manage)
+        backends.append(Backend(engine, proc))
+    if args.backend in ("acestep", "both"):
+        backends.append(Backend(AceStepEngine(s), acestep_process(s) if manage else None))
+
+    jobs = select_jobs(default_jobs(args.bpm, args.duration), args.only)
+    if not jobs:
+        print("no jobs match --only", file=sys.stderr)
+        return 2
+    out_dir = args.out or (s.data_dir / "spike" / datetime.now().strftime("%Y%m%d-%H%M%S"))
+    report = run_spike(
+        backends,
+        jobs,
+        out_dir,
+        lambda: read_vram_used_mib(s.gpu_index),
+        gpu=gpu_info(s.gpu_index),
+        interval=s.vram_poll_s,
+        source=args.source,
+    )
+    _, md = report.write(out_dir)
+    print("\n" + "\n".join(f"- {d}" for d in report.decisions))
+    print(f"\nReport: {md}")
+    return 0 if any(r.status == "ok" for r in report.results) else 1
+
+
+def cmd_serve(s: Settings, host: str, port: int) -> int:
+    import uvicorn
+
+    from .api import create_app
+
+    uvicorn.run(create_app(s), host=host, port=port)
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(prog="hhs", description="HipHop Studio R0 tools")
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    sub.add_parser("doctor", help="check setup and what is running")
+
+    comfy = sub.add_parser("comfy", help="ComfyUI helpers")
+    csub = comfy.add_subparsers(dest="comfy_cmd", required=True)
+    ins = csub.add_parser("inspect", help="dump audio-related node schemas")
+    ins.add_argument("--out", type=Path)
+    ins.add_argument("--no-manage", action="store_true", help="use an already running ComfyUI")
+    lt = csub.add_parser("lint", help="check templates against the running ComfyUI")
+    lt.add_argument("files", nargs="*", type=Path)
+    lt.add_argument("--no-manage", action="store_true")
+
+    spike = sub.add_parser("spike", help="R0 engine spike")
+    ssub = spike.add_subparsers(dest="spike_cmd", required=True)
+    run = ssub.add_parser("run", help="run every job type once and write a report")
+    run.add_argument("--backend", choices=["comfy", "acestep", "both"], default="both")
+    run.add_argument("--only", nargs="*", help="job labels or types, e.g. generate lego")
+    run.add_argument("--source", type=Path, help="use this audio instead of the generated beat")
+    run.add_argument("--out", type=Path)
+    run.add_argument("--bpm", type=int, default=140)
+    run.add_argument("--duration", type=float, default=30.0)
+    run.add_argument("--no-manage", action="store_true", help="do not start or stop engines")
+
+    serve = sub.add_parser("serve", help="run the backend API")
+    serve.add_argument("--host", default="127.0.0.1")
+    serve.add_argument("--port", type=int, default=8100)
+    return p
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    s = Settings.from_env()
+    try:
+        if args.cmd == "doctor":
+            return cmd_doctor(s)
+        if args.cmd == "comfy" and args.comfy_cmd == "inspect":
+            return cmd_comfy_inspect(s, args.out, not args.no_manage)
+        if args.cmd == "comfy" and args.comfy_cmd == "lint":
+            return cmd_comfy_lint(s, args.files, not args.no_manage)
+        if args.cmd == "spike":
+            return cmd_spike(s, args)
+        if args.cmd == "serve":
+            return cmd_serve(s, args.host, args.port)
+    except EngineError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

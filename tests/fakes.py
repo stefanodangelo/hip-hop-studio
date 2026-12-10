@@ -1,0 +1,259 @@
+"""In-memory stand-ins for ComfyUI and the ACE-Step API server (no GPU, no models)."""
+
+from __future__ import annotations
+
+import io
+import json
+import uuid
+from typing import Any
+
+import numpy as np
+import soundfile as sf
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse, Response
+
+SR = 22050
+
+
+def tone(seconds: float, freq: float = 220.0, amp: float = 0.3) -> bytes:
+    t = np.arange(int(SR * seconds)) / SR
+    data = (amp * np.sin(2 * np.pi * freq * t)).astype("float32")
+    buf = io.BytesIO()
+    sf.write(buf, np.stack([data, data], axis=1), SR, format="FLAC")
+    return buf.getvalue()
+
+
+def duration_of(raw: bytes) -> float:
+    info = sf.info(io.BytesIO(raw))
+    return info.duration
+
+
+# --- ComfyUI -------------------------------------------------------------------------------------
+COMFY_OBJECT_INFO: dict[str, Any] = {
+    "CheckpointLoaderSimple": {
+        "input": {"required": {"ckpt_name": [["ace_step_1.5_turbo_aio.safetensors"]]}},
+        "output": ["MODEL", "CLIP", "VAE"],
+    },
+    "ModelSamplingAuraFlow": {
+        "input": {"required": {"model": ["MODEL"], "shift": ["FLOAT", {}]}},
+        "output": ["MODEL"],
+    },
+    "TextEncodeAceStepAudio1.5": {
+        "input": {
+            "required": {
+                "clip": ["CLIP"],
+                "tags": ["STRING", {}],
+                "lyrics": ["STRING", {}],
+                "seed": ["INT", {}],
+                "bpm": ["INT", {}],
+                "duration": ["FLOAT", {}],
+                "timesignature": [["2", "3", "4", "6"]],
+                "language": [["en", "ja"]],
+                "keyscale": [["E minor", "C major"]],
+                "generate_audio_codes": ["BOOLEAN", {}],
+                "cfg_scale": ["FLOAT", {}],
+                "temperature": ["FLOAT", {}],
+                "top_p": ["FLOAT", {}],
+                "top_k": ["INT", {}],
+                "min_p": ["FLOAT", {}],
+            }
+        },
+        "output": ["CONDITIONING"],
+    },
+    "ConditioningZeroOut": {
+        "input": {"required": {"conditioning": ["CONDITIONING"]}},
+        "output": ["CONDITIONING"],
+    },
+    "EmptyAceStep1.5LatentAudio": {
+        "input": {"required": {"seconds": ["FLOAT", {}], "batch_size": ["INT", {}]}},
+        "output": ["LATENT"],
+    },
+    "KSampler": {
+        "input": {
+            "required": {
+                "model": ["MODEL"],
+                "seed": ["INT", {}],
+                "steps": ["INT", {}],
+                "cfg": ["FLOAT", {}],
+                "sampler_name": [["euler", "dpmpp_2m"]],
+                "scheduler": [["simple", "normal"]],
+                "positive": ["CONDITIONING"],
+                "negative": ["CONDITIONING"],
+                "latent_image": ["LATENT"],
+                "denoise": ["FLOAT", {}],
+            }
+        },
+        "output": ["LATENT"],
+    },
+    "VAEDecodeAudio": {
+        "input": {"required": {"samples": ["LATENT"], "vae": ["VAE"]}},
+        "output": ["AUDIO"],
+    },
+    "SaveAudioAdvanced": {
+        "input": {
+            "required": {
+                "audio": ["AUDIO"],
+                "filename_prefix": ["STRING", {}],
+                "format": [["flac", "mp3"]],
+            }
+        },
+        "output": [],
+    },
+}
+
+
+def make_comfy_app(fail_node: str | None = None) -> FastAPI:
+    """Fake ComfyUI. Running a prompt writes a tone as long as the graph's duration, or as long
+    as the uploaded source audio when there is a LoadAudio-like input."""
+    app = FastAPI()
+    state: dict[str, Any] = {"inputs": {}, "history": {}, "files": {}, "prompts": [], "freed": 0}
+    app.state.fake = state
+
+    @app.get("/system_stats")
+    def stats() -> dict[str, Any]:
+        return {
+            "system": {"comfyui_version": "0.0-fake", "python_version": "3.12"},
+            "devices": [{"name": "fake gpu", "vram_total": 12 * 1024**3}],
+        }
+
+    @app.get("/object_info")
+    def object_info() -> dict[str, Any]:
+        return COMFY_OBJECT_INFO
+
+    @app.post("/upload/image")
+    async def upload(request: Request) -> dict[str, str]:
+        form = await request.form()
+        f = form["image"]
+        state["inputs"][f.filename] = await f.read()
+        return {"name": f.filename, "subfolder": "", "type": "input"}
+
+    @app.post("/prompt")
+    async def prompt(request: Request) -> Response:
+        body = await request.json()
+        graph = body["prompt"]
+        state["prompts"].append(graph)
+        errors = {
+            nid: {
+                "class_type": n["class_type"],
+                "errors": [{"message": "Required input is missing", "details": "ckpt_name"}],
+            }
+            for nid, n in graph.items()
+            if n["class_type"] not in COMFY_OBJECT_INFO
+        }
+        if errors:
+            return JSONResponse(
+                {
+                    "error": {
+                        "type": "invalid_prompt",
+                        "message": "Prompt outputs failed validation",
+                    },
+                    "node_errors": errors,
+                },
+                status_code=400,
+            )
+        pid = uuid.uuid4().hex
+        if fail_node:
+            state["history"][pid] = {
+                "status": {
+                    "status_str": "error",
+                    "completed": False,
+                    "messages": [
+                        [
+                            "execution_error",
+                            {
+                                "node_id": fail_node,
+                                "node_type": "KSampler",
+                                "exception_message": "CUDA out of memory",
+                            },
+                        ]
+                    ],
+                },
+                "outputs": {},
+            }
+            return JSONResponse({"prompt_id": pid})
+        seconds = 5.0
+        for node in graph.values():
+            if "duration" in node["inputs"]:
+                seconds = float(node["inputs"]["duration"])
+        name = f"{pid[:6]}_00001_.flac"
+        state["files"][name] = tone(seconds)
+        state["history"][pid] = {
+            "status": {"status_str": "success", "completed": True, "messages": []},
+            "outputs": {"8": {"audio": [{"filename": name, "subfolder": "hhs", "type": "output"}]}},
+        }
+        return JSONResponse({"prompt_id": pid})
+
+    @app.get("/history/{pid}")
+    def history(pid: str) -> dict[str, Any]:
+        return {pid: state["history"][pid]} if pid in state["history"] else {}
+
+    @app.get("/view")
+    def view(filename: str, subfolder: str = "", type: str = "output") -> Response:
+        return Response(state["files"][filename], media_type="audio/flac")
+
+    @app.post("/free")
+    def free() -> dict[str, bool]:
+        state["freed"] += 1
+        return {"ok": True}
+
+    @app.post("/interrupt")
+    def interrupt() -> dict[str, bool]:
+        return {"ok": True}
+
+    return app
+
+
+# --- ACE-Step API --------------------------------------------------------------------------------
+def make_acestep_app(fail_labels: tuple[str, ...] = ()) -> FastAPI:
+    app = FastAPI()
+    state: dict[str, Any] = {"tasks": {}, "files": {}, "submitted": []}
+    app.state.fake = state
+
+    @app.get("/health")
+    def health() -> dict[str, Any]:
+        return {"data": {"status": "ok"}, "code": 200}
+
+    @app.get("/v1/models")
+    def models() -> dict[str, Any]:
+        return {"data": {"models": [{"name": "acestep-v15-turbo"}, {"name": "acestep-v15-base"}]}}
+
+    @app.post("/release_task")
+    async def release(request: Request) -> dict[str, Any]:
+        form = await request.form()
+        fields = {k: v for k, v in form.items() if isinstance(v, str)}
+        src = form.get("src_audio")
+        src_bytes = await src.read() if src is not None else None
+        state["submitted"].append(fields)
+        task_id = uuid.uuid4().hex
+        task = fields.get("task_type", "text2music")
+        track = fields.get("track_name", "")
+        if f"{task}/{track}" in fail_labels or task in fail_labels:
+            state["tasks"][task_id] = {"status": 2, "result": "task not supported for this model"}
+        else:
+            seconds = (
+                duration_of(src_bytes) if src_bytes else float(fields.get("audio_duration", 10))
+            )
+            # make the output differ from the source so "identical" detection stays quiet
+            name = f"{task_id}.flac"
+            state["files"][name] = tone(seconds, freq=330.0)
+            state["tasks"][task_id] = {
+                "status": 1,
+                "result": json.dumps([{"file": f"/v1/audio?path={name}", "status": 1}]),
+            }
+        return {"data": {"task_id": task_id, "status": "queued"}, "code": 200}
+
+    @app.post("/query_result")
+    async def query(request: Request) -> dict[str, Any]:
+        body = await request.json()
+        out = []
+        for tid in body["task_id_list"]:
+            t = state["tasks"].get(tid)
+            if t:
+                out.append({"task_id": tid, **t})
+        return {"data": out, "code": 200}
+
+    @app.get("/v1/audio")
+    def audio(path: str) -> Response:
+        return Response(state["files"][path], media_type="audio/flac")
+
+    return app

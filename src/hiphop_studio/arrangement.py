@@ -24,14 +24,46 @@ EventType = Literal[
 Lane = Literal["drums", "music"]
 LANES: tuple[str, ...] = ("drums", "music")  # the beat lanes: what events and beat edits touch
 VOCAL_LANES: tuple[str, ...] = ("lead", "adlibs", "vocalisms")  # R4
-ALL_LANES: tuple[str, ...] = LANES + VOCAL_LANES
+SAMPLE_LANE = "sample"  # R5: the arranged sample, exactly on the grid
+INSTRUMENT_PREFIX = "inst_"  # R5: one lane per instrument added with "Add instrument here"
+ALL_LANES: tuple[str, ...] = LANES + (SAMPLE_LANE,) + VOCAL_LANES
 LANE_LABELS = {
     "drums": "Drums + 808",
     "music": "Music",
+    "sample": "Sample",
     "lead": "Lead vocal",
     "adlibs": "Ad-libs",
     "vocalisms": "Vocalisms",
 }
+
+
+def is_instrument_lane(name: str) -> bool:
+    rest = name[len(INSTRUMENT_PREFIX) :]
+    return name.startswith(INSTRUMENT_PREFIX) and rest.replace("_", "").isalnum() and rest.islower()
+
+
+def is_lane(name: str) -> bool:
+    return name in ALL_LANES or is_instrument_lane(name)
+
+
+def is_music_like(name: str) -> bool:
+    """Lanes that events aimed at Music also reach: the sample and the added instruments."""
+    return name == "music" or name == SAMPLE_LANE or is_instrument_lane(name)
+
+
+def order_lanes(names) -> list[str]:  # noqa: ANN001
+    names = list(names)
+    return [n for n in ALL_LANES if n in names] + sorted(n for n in names if n not in ALL_LANES)
+
+
+def lane_label(name: str) -> str:
+    if name in LANE_LABELS:
+        return LANE_LABELS[name]
+    from .phrases import INSTRUMENTS  # noqa: PLC0415 - phrases does not import this module
+
+    inst = INSTRUMENTS.get(name[len(INSTRUMENT_PREFIX) :])
+    return inst.label if inst else name
+
 
 MAX_TOTAL_BARS = 128
 BEATS_PER_BAR = 4
@@ -225,7 +257,7 @@ class Arrangement(BaseModel):
     @classmethod
     def _levels(cls, v: dict[str, float]) -> dict[str, float]:
         for lane, db in v.items():
-            if lane not in ALL_LANES:
+            if not is_lane(lane):
                 raise ValueError(f"unknown lane {lane!r}")
             if not -24.0 <= db <= 12.0:
                 raise ValueError("lane levels are -24 to +12 dB")

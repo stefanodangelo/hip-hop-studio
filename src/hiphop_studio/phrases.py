@@ -331,3 +331,21 @@ PRESETS: dict[str, Preset] = {
 DEFAULT_ROOT: dict[str, str] = {k: p.key_root for k, p in PRESETS.items()}
 
 _ = Subgenre  # re-export for type checkers that follow phrases.Subgenre
+
+
+# ACE-Step track classes for lego and complete, by instrument group. Not every instrument has its
+# own class, so each maps to the nearest one and the phrase does the rest.
+GROUP_TRACK = {
+    "Keys": "keyboard",
+    "Strings": "strings",
+    "Brass and winds": "brass",
+    "Guitar": "guitar",
+    "Synth": "synth",
+}
+
+
+def instrument_track(instrument_id: str) -> str:
+    inst = INSTRUMENTS[instrument_id]
+    if instrument_id == "flute":
+        return "woodwinds"
+    return GROUP_TRACK.get(inst.group, "synth")

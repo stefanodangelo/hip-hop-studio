@@ -1,3 +1,47 @@
+export type SampleSpec = {
+  mode: "none" | "upload" | "generate";
+  file: string | null;
+  description: string;
+  practice_only: boolean;
+  loop_start_s: number;
+  loop_bars: 1 | 2 | 4 | 8;
+  time: "normal" | "half" | "double";
+  bpm_source: number | null;
+  bpm: number | null;
+  key: string | null;
+  pitch: number;
+  flip: "loop" | "chop" | "reverse";
+  clean: "none" | "no_drums";
+  detected_bpm: number | null;
+  bpm_confidence: number;
+  detected_key: string | null;
+  key_confidence: number;
+  duration_s: number;
+  loops: Record<string, number>;
+};
+
+export type SamplePlan = {
+  source_bpm: number;
+  song_bpm: number;
+  factor: number;
+  bars_per_loop: number;
+  stretch_pct: number;
+  key: string;
+  warnings: string[];
+};
+
+export type SampleState = {
+  sample: SampleSpec;
+  plan: SamplePlan | null;
+  error: string | null;
+  files: Asset[];
+  generating: { pending: number; error: string | null };
+  can_build: boolean;
+  why: string;
+  brief: Brief;
+  preview_key: string | null;
+};
+
 export type Brief = {
   subgenre: string;
   bpm: number;
@@ -10,7 +54,7 @@ export type Brief = {
   bass808: string[];
   instruments: string[];
   lead: string | null;
-  sample: { mode: string; file: string | null; description: string; practice_only: boolean };
+  sample: SampleSpec;
   loop_bars: number;
   vocals: { layers: string[]; voice: string };
   seed: number;
@@ -29,7 +73,7 @@ export type KeyCheck = {
 
 export type Lane = "drums" | "music";
 export type VocalLane = "lead" | "adlibs" | "vocalisms";
-export type AnyLane = Lane | VocalLane;
+export type AnyLane = Lane | VocalLane | "sample" | `inst_${string}`;
 export type EventType =
   | "beat_stop"
   | "drop_out"
@@ -66,10 +110,10 @@ export type ArrEvent = {
 
 export type Arrangement = { sections: Section[]; events: ArrEvent[]; levels: Partial<Record<AnyLane, number>> };
 
-export type Asset = { name: string; duration_s: number; kind: "tag" | "vocal" };
+export type Asset = { name: string; duration_s: number; kind: "tag" | "vocal" | "sample" };
 
 export type TakeEdit = {
-  kind: "repaint" | "copy" | "vocal" | "clear" | "own_lead";
+  kind: "repaint" | "copy" | "vocal" | "clear" | "own_lead" | "instrument";
   preset: string;
   label: string;
   start_bar: number;
@@ -100,7 +144,7 @@ export type Take = {
   caption: string;
   key: string;
   bpm: number | null;
-  analysis: { notes?: string[]; key_check?: KeyCheck } | null;
+  analysis: { notes?: string[]; key_check?: KeyCheck; sample?: { practice_only: boolean; file: string; bars_per_loop: number; song_bpm: number; key: string; warnings: string[] } } | null;
   kind: "sketch" | "song";
   bars: number | null;
   structure: { kind: string; bars: number }[] | null;
@@ -147,6 +191,17 @@ export type Meta = {
   key_roots: string[];
   presets: Record<string, Brief>;
   export_formats: string[];
+  sample: {
+    available: boolean;
+    can_build: boolean;
+    why: string;
+    can_generate: boolean;
+    flips: Opt[];
+    times: Opt[];
+    cleans: Opt[];
+    loop_bars: number[];
+    key_roots: string[];
+  };
   vocals: {
     available: boolean;
     why: string;
@@ -168,7 +223,7 @@ export type Meta = {
       help: string;
       lanes: AnyLane[];
       region: "selection" | "last_bar" | "bar_before" | "to_section_end";
-      job: "repaint" | "copy" | "event" | "lego" | "vocal" | "clear";
+      job: "repaint" | "copy" | "event" | "lego" | "vocal" | "clear" | "instrument";
       layer: string;
       available: boolean;
       why: string;

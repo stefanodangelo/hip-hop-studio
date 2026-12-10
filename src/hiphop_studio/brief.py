@@ -41,6 +41,22 @@ class SampleSpec(BaseModel):
     file: str | None = None
     description: str = ""
     practice_only: bool = False
+    # R5: what the Sample screen sets. In sample mode the Brief's tempo and key follow from these.
+    loop_start_s: float = Field(0.0, ge=0.0, le=600.0)
+    loop_bars: Literal[1, 2, 4, 8] = 2  # bars of the sample as recorded
+    time: Literal["normal", "half", "double"] = "normal"
+    bpm_source: float | None = Field(None, ge=30.0, le=300.0)  # your correction of the detection
+    bpm: int | None = Field(None, ge=60, le=200)  # a song tempo a few percent off the sample's
+    key: str | None = Field(None, max_length=20)  # your correction, for example "A minor"
+    pitch: int = Field(0, ge=-12, le=12)  # semitones
+    flip: Literal["loop", "chop", "reverse"] = "loop"
+    clean: Literal["none", "no_drums"] = "none"
+    detected_bpm: float | None = None
+    bpm_confidence: float = 0.0
+    detected_key: str | None = None
+    key_confidence: float = 0.0
+    duration_s: float = 0.0
+    loops: dict[str, float] = Field(default_factory=dict)  # suggested loop start per bar count
 
 
 class VocalSpec(BaseModel):

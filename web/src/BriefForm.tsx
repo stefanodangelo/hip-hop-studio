@@ -35,6 +35,7 @@ export default function BriefForm({ brief, meta, onChange }: Props) {
     set({ instruments: next, lead: next.includes(brief.lead ?? "") ? brief.lead : (next[0] ?? null) });
   };
 
+  const locked = brief.sample.mode !== "none";
   const later = (feature: string) => `Arrives in ${meta.available_from[feature]}`;
   const full = brief.instruments.length >= meta.max_instruments;
 
@@ -63,6 +64,8 @@ export default function BriefForm({ brief, meta, onChange }: Props) {
               type="number"
               min={60}
               max={200}
+              disabled={locked}
+              title={locked ? "Set by the sample. Change it on the Sample tab." : undefined}
               value={brief.bpm}
               onChange={(e) => set({ bpm: Math.min(200, Math.max(60, Number(e.target.value) || 60)) })}
             />
@@ -82,13 +85,19 @@ export default function BriefForm({ brief, meta, onChange }: Props) {
         </Field>
       </section>
 
+      {locked && (
+        <p className="check drift" role="status">
+          A sample sets the tempo and key ({brief.sample.file}). Change them on the Sample tab. Instruments are added per section in the Studio.
+        </p>
+      )}
       <section>
         <h3>Harmony</h3>
         <Field label="Key colour" hint="Three moods instead of a chord palette">
-          <Seg value={brief.key_colour} options={o.key_colour} onChange={(key_colour) => set({ key_colour })} />
+          <Seg value={brief.key_colour} options={o.key_colour} disabled={locked} onChange={(key_colour) => set({ key_colour })} />
         </Field>
         <Field label="Key" hint="Auto uses the usual root for the subgenre">
           <select
+            disabled={locked}
             value={brief.key_root ?? ""}
             onChange={(e) => set({ key_root: e.target.value || null })}
           >
@@ -115,6 +124,7 @@ export default function BriefForm({ brief, meta, onChange }: Props) {
         </Field>
       </section>
 
+      {!locked && (
       <section>
         <h3>Instruments</h3>
         <p className="muted">
@@ -156,6 +166,7 @@ export default function BriefForm({ brief, meta, onChange }: Props) {
           </div>
         ))}
       </section>
+      )}
 
       <section>
         <h3>Loop and takes</h3>
@@ -229,14 +240,6 @@ export default function BriefForm({ brief, meta, onChange }: Props) {
 
       <section className="later">
         <h3>Coming in later releases</h3>
-        <Field label="Sample" hint={later("sample")}>
-          <Seg
-            value="none"
-            options={[{ id: "none", label: "None" }, { id: "upload", label: "Upload" }, { id: "generate", label: "Generate" }]}
-            onChange={() => undefined}
-            disabled
-          />
-        </Field>
         <Field label="Engine" hint={later("minimax")}>
           <Seg
             value="acestep"

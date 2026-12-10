@@ -17,7 +17,7 @@ import numpy as np
 import pyloudnorm as pyln
 import soundfile as sf
 
-from .arrangement import ALL_LANES, LANE_LABELS, Event
+from .arrangement import Event, lane_label, order_lanes
 from .fx import Timeline, apply_events
 
 TARGET_LUFS = -14.0
@@ -98,10 +98,9 @@ def render_key(
 def read_lanes(paths: dict[str, Path]) -> tuple[dict[str, np.ndarray], int]:
     lanes: dict[str, np.ndarray] = {}
     sr = 0
-    for name in ALL_LANES:
-        if name in paths:
-            data, sr = sf.read(str(paths[name]), dtype="float32", always_2d=True)
-            lanes[name] = data
+    for name in order_lanes(paths):
+        data, sr = sf.read(str(paths[name]), dtype="float32", always_2d=True)
+        lanes[name] = data
     n = min(len(v) for v in lanes.values())
     return {k: v[:n] for k, v in lanes.items()}, sr
 
@@ -122,10 +121,8 @@ def stems_zip(rendered: Rendered, sr: int, song_json: str, stem_name: str) -> by
             z.writestr(name, b.getvalue())
 
         add(f"{stem_name}-mix.wav", rendered.mix)
-        for lane in ALL_LANES:
-            if lane not in rendered.lanes:
-                continue
-            safe = LANE_LABELS[lane].lower().replace(" + ", "-").replace(" ", "-")
+        for lane in order_lanes(rendered.lanes):
+            safe = lane_label(lane).lower().replace(" + ", "-").replace(" ", "-")
             add(f"stems/{stem_name}-{safe}.wav", rendered.lanes[lane])
         z.writestr("song.json", song_json)
     return buf.getvalue()

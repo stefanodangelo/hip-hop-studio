@@ -22,6 +22,7 @@ from .metrics import gpu_info, read_vram_used_mib
 from .projects import ProjectStore
 from .queue import JobQueue
 from .routes import build_router
+from .sample_service import SampleService
 from .sketch import SketchService
 from .songrender import SongRenderer
 from .studio import StudioService
@@ -95,6 +96,7 @@ def create_app(
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         yield
+        samples.close()
         vocals.close()
         service.close()
         jobs.close()
@@ -111,11 +113,12 @@ def create_app(
     renderer = SongRenderer(store)
     studio = StudioService(service, renderer)
     vocals = VocalService(studio, settings)
+    samples = SampleService(service, renderer, settings)
     app.include_router(
-        build_router(store, service, manager, backend, studio, renderer, vocals, settings)
+        build_router(store, service, manager, backend, studio, renderer, vocals, settings, samples)
     )
     app.state.store, app.state.service, app.state.manager = store, service, manager
-    app.state.studio, app.state.vocals = studio, vocals
+    app.state.studio, app.state.vocals, app.state.samples = studio, vocals, samples
     app.state.jobs = jobs
 
     @app.get("/health")

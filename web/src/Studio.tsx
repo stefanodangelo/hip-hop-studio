@@ -4,6 +4,10 @@ import { makeEvent } from "./Arrangement";
 import { Field, Seg } from "./controls";
 import type { AnyLane, ArrEvent, Arrangement as Arr, Asset, Meta, Take, VocalLane } from "./types";
 
+const laneName = (id: string, meta: Meta) =>
+  meta.vocals.layers.find((l) => l.id === id)?.label ??
+  (id === "sample" ? "Sample" : meta.instruments.find((i) => `inst_${i.id}` === id)?.label ?? id);
+
 const BAR_W = 30;
 
 type Preset = Meta["studio"]["presets"][number];
@@ -157,6 +161,7 @@ export default function Studio(p: Props) {
   const [copyFrom, setCopyFrom] = useState(1);
   const [note, setNote] = useState<string | null>(null);
   const [compareId, setCompareId] = useState<string | null>(null);
+  const [instrument, setInstrument] = useState("strings_section");
   const [leadFile, setLeadFile] = useState("");
   const [leadBar, setLeadBar] = useState(1);
   const [leadDb, setLeadDb] = useState(0);
@@ -263,6 +268,10 @@ export default function Studio(p: Props) {
         });
         p.onSong(s.takes);
         setCompareId(null);
+      } else if (preset.job === "instrument") {
+        const s = await api.addInstrument(p.songId, base.id, { instrument, start_bar: start, end_bar: end, count });
+        p.onSong(s.takes);
+        setCompareId(null);
       } else if (preset.job === "clear") {
         const s = await api.clearVocals(p.songId, base.id, { layer: lanes[0], start_bar: start, end_bar: end });
         p.onSong(s.takes);
@@ -305,6 +314,7 @@ export default function Studio(p: Props) {
           ? "Clear now"
           : `Make ${count} version${count > 1 ? "s" : ""}`;
   const vocalLanes = meta.vocals.layers.filter((l) => base.lanes?.[l.id] || lanes.includes(l.id as AnyLane));
+  const extraLanes = Object.keys(base.lanes ?? {}).filter((k) => k === "sample" || k.startsWith("inst_"));
   const leadAssets = p.assets.filter((a) => a.kind === "vocal");
   const placeLead = async () => {
     if (!leadFile) return;
@@ -389,7 +399,11 @@ export default function Studio(p: Props) {
                 });
               })()}
             </div>
-            {[...meta.arrangement.lanes, ...vocalLanes.map((l) => ({ id: l.id as AnyLane, label: l.label }))].map((lane) => (
+            {[
+              ...meta.arrangement.lanes,
+              ...extraLanes.map((k) => ({ id: k as AnyLane, label: laneName(k, meta) })),
+              ...vocalLanes.map((l) => ({ id: l.id as AnyLane, label: l.label })),
+            ].map((lane) => (
               <div className="g-row g-lane" key={lane.id}>
                 <span className="g-label">{lane.label}</span>
                 <div className="g-cells" style={{ width: total * BAR_W }}>
@@ -445,7 +459,7 @@ export default function Studio(p: Props) {
             <Seg value={lanes[0]} options={meta.vocals.layers} onChange={(id) => setLanes([id as AnyLane])} />
           </Field>
         )}
-        {preset.job !== "event" && preset.job !== "vocal" && preset.job !== "clear" && (
+        {preset.job !== "event" && preset.job !== "vocal" && preset.job !== "clear" && preset.job !== "instrument" && (
           <Field label="Change" hint="what to change in the selection">
             <div className="chips">
               {meta.arrangement.lanes.map((l) => (
@@ -482,13 +496,36 @@ export default function Studio(p: Props) {
             </Field>
           </>
         )}
+        {preset.job === "instrument" && (
+          <>
+            <Field label="Instrument" hint="it goes on a lane of its own">
+              <select aria-label="Instrument to add" value={instrument} onChange={(e) => setInstrument(e.target.value)}>
+                {meta.instrument_groups.map((g) => (
+                  <optgroup key={g} label={g}>
+                    {meta.instruments
+                      .filter((i) => i.group === g)
+                      .map((i) => (
+                        <option key={i.id} value={i.id}>
+                          {i.label}
+                        </option>
+                      ))}
+                  </optgroup>
+                ))}
+              </select>
+            </Field>
+            <p className="muted small">It plays over the beat{base.lanes?.sample ? " and the sample" : ""} in the selected bars only.</p>
+            <Field label="Versions to make">
+              <Seg value={count} options={[1, 2, 3, 4].map((n) => ({ id: n, label: String(n) }))} onChange={setCount} />
+            </Field>
+          </>
+        )}
         {preset.job === "copy" && (
           <Field label="Copy from bar" hint={`${end - start + 1} bars, from where?`}>
             <input type="number" aria-label="Copy from bar" min={1} max={total} value={copyFrom} onChange={(e) => setCopyFrom(Math.max(1, Number(e.target.value) || 1))} />
           </Field>
         )}
         <button type="button" className="primary big" disabled={typeof region === "string" || p.busy} onClick={() => void apply()}>
-          {p.busy && (preset.job === "repaint" || preset.job === "vocal") ? "Making versions…" : applyLabel}
+          {p.busy && (preset.job === "repaint" || preset.job === "vocal" || preset.job === "instrument") ? "Making versions…" : applyLabel}
         </button>
         {note && <p className="check ok">{note}</p>}
       </section>

@@ -16,8 +16,10 @@ Plan and release order (R0 to R6): see the design doc, summarised in `docs/R0.md
   grid lock, Drums + 808 / Music lanes, stems export. [docs/R2.md](docs/R2.md)
 - **R3, Studio**: select bars and lanes, repaint presets, copy a section, A/B versions,
   history and undo. [docs/R3.md](docs/R3.md)
-- **R4, vocals** (this branch): lead, ad-libs and vocalisms per section in one voice, redo any of
+- **R4, vocals**: lead, ad-libs and vocalisms per section in one voice, redo any of
   them in the Studio, your own lead, 5-stem export. [docs/R4.md](docs/R4.md)
+- **R5, samples and instruments** (this branch): build a beat around a loop (upload or AI-made), match
+  its tempo and key, flip it, add an instrument on one section. [docs/R5.md](docs/R5.md)
 
 ## Quick start
 
@@ -27,7 +29,7 @@ copy .env.example .env     # then fill in the paths
 hhs doctor
 hhs spike run --backend both          # R0
 cd web && npm install && npm run build && cd ..
-hhs serve                             # R4: open http://localhost:8100
+hhs serve                             # R5: open http://localhost:8100
 ```
 
 ## Layout

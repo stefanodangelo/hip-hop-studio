@@ -73,6 +73,15 @@ class VocalSpec(BaseModel):
         return v
 
 
+class HarmonySpec(BaseModel):
+    """The optional harmony lock: one progression, named in the prompt for the whole song."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    lock: bool = False
+    progression: str | None = None  # an id from harmony.PROGRESSIONS
+
+
 class Brief(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -90,6 +99,7 @@ class Brief(BaseModel):
     sample: SampleSpec = Field(default_factory=SampleSpec)
     loop_bars: Literal[2, 4, 8] = 4
     vocals: VocalSpec = Field(default_factory=VocalSpec)
+    harmony: HarmonySpec = Field(default_factory=HarmonySpec)
     seed: int = Field(7, ge=0, le=2**31 - 1)
     takes: int = Field(3, ge=1, le=4)
     engine: Engine = "acestep"
@@ -110,6 +120,21 @@ class Brief(BaseModel):
         if "none" in v and len(v) > 1:
             raise ValueError("'none' cannot be combined with other 808 options")
         return v
+
+    @model_validator(mode="after")
+    def _harmony(self) -> Brief:
+        from .harmony import BY_ID  # local import: harmony imports keycheck only
+
+        h = self.harmony
+        if h.progression is not None and h.progression not in BY_ID:
+            raise ValueError(f"unknown progression {h.progression!r}")
+        if h.lock:
+            if h.progression is None:
+                raise ValueError("pick a chord progression to lock the harmony")
+            want = "minor" if self.is_minor else "major"
+            if BY_ID[h.progression].mode != want:
+                raise ValueError(f"that progression is {BY_ID[h.progression].mode}: pick a {want} one")
+        return self
 
     @model_validator(mode="after")
     def _instruments(self) -> Brief:

@@ -100,3 +100,58 @@ def compare_to_brief(est: KeyEstimate, wanted_key: str) -> dict[str, Any]:
         info["verdict"] = "drift"
         info["message"] = f"Sounds {est.mode} ({est.name}), but {wanted_key} was asked"
     return info
+
+
+# -- Harmony Check (R6) ---------------------------------------------------------------------
+# Minor and its relative major use the same seven notes, so the whole-mix key estimate flips
+# between them easily. The check asks the one question that matters for a dark beat: does the
+# music sit closer to the asked minor key or to its relative major? It looks at the Music lane
+# only (drums and vocals would blur the pitch content).
+PAIR_MARGIN = 0.02
+
+
+def _corr(chroma: np.ndarray, profile: np.ndarray, root: int) -> float:
+    if not np.any(chroma) or np.std(chroma) == 0:
+        return 0.0
+    return float(np.corrcoef(chroma, np.roll(profile, root))[0, 1])
+
+
+def relative_minor(root: str) -> str:
+    return NOTES[(NOTES.index(root) + 9) % 12]
+
+
+def harmony_check(
+    samples: np.ndarray, sr: int, wanted_key: str, lane: str = "mix"
+) -> dict[str, Any]:
+    """Score the asked key against its relative key on `samples` (mono). The result keeps the
+    fields of `compare_to_brief` and adds both scores, the lane that was checked and, when the
+    two score within a hair of each other, the verdict "unsure"."""
+    chroma = chromagram(samples, sr)
+    info = compare_to_brief(estimate_from_chroma(chroma), wanted_key)
+    root, mode = wanted_key.split()
+    if mode == "minor":
+        asked = _corr(chroma, MINOR, NOTES.index(root))
+        other_name = f"{relative_major(root)} major"
+        other = _corr(chroma, MAJOR, NOTES.index(relative_major(root)))
+    else:
+        asked = _corr(chroma, MAJOR, NOTES.index(root))
+        other_name = f"{relative_minor(root)} minor"
+        other = _corr(chroma, MINOR, NOTES.index(relative_minor(root)))
+    margin = asked - other
+    info["lane"] = lane
+    info["asked_score"] = round(asked, 3)
+    info["relative_score"] = round(other, 3)
+    info["relative"] = other_name
+    where = "the music" if lane != "mix" else "the mix"
+    if not np.any(chroma):
+        info["verdict"], info["message"] = "unsure", f"No pitched sound in {where} to judge."
+    elif margin >= PAIR_MARGIN:
+        info["verdict"] = "ok"
+        info["message"] = f"{where.capitalize()} sits in {wanted_key}, not {other_name}"
+    elif margin <= -PAIR_MARGIN:
+        info["verdict"] = "drift"
+        info["message"] = f"{where.capitalize()} leans to {other_name} more than {wanted_key}"
+    else:
+        info["verdict"] = "unsure"
+        info["message"] = f"{wanted_key} and {other_name} score about the same: listen for it"
+    return info

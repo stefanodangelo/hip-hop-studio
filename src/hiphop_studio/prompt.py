@@ -11,6 +11,7 @@ from .arrangement import Arrangement
 from .banned import filter_text, find_banned
 from .brief import Brief
 from .jobs import bar_seconds
+from .harmony import prompt_phrase
 from .phrases import (
     BACKBEAT_PHRASE,
     BASS_PHRASE,
@@ -46,6 +47,16 @@ def key_for(brief: Brief) -> str:
     return f"{root} {'minor' if brief.is_minor else 'major'}"
 
 
+def harmony_locked(brief: Brief) -> bool:
+    """A sample is the harmony in sample mode, so the lock does not apply there."""
+    return brief.harmony.lock and brief.harmony.progression is not None and brief.sample.mode == "none"
+
+
+def harmony_phrase(brief: Brief) -> str:
+    assert brief.harmony.progression
+    return prompt_phrase(key_for(brief), brief.harmony.progression)
+
+
 def instrument_phrases(brief: Brief) -> list[str]:
     out: list[str] = []
     for inst in brief.instruments:
@@ -65,6 +76,7 @@ def build_prompt(brief: Brief, arrangement: Arrangement | None = None) -> Engine
         GENRE_PHRASE[brief.subgenre],
         feel_phrase(brief.bpm, brief.feel, brief.backbeat),
         key_colour_phrase(brief.key_colour, brief.subgenre),
+        *([harmony_phrase(brief)] if harmony_locked(brief) else []),
         groove_phrase(brief.swing),
         BACKBEAT_PHRASE[brief.backbeat],
         *([DRUM_TEXTURE[brief.subgenre]] if brief.subgenre in DRUM_TEXTURE else []),

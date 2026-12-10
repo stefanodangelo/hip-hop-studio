@@ -6,6 +6,7 @@ import argparse
 import json
 import shutil
 import sys
+from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
 
@@ -173,14 +174,27 @@ def cmd_spike(s: Settings, args: argparse.Namespace) -> int:
     return 0 if any(r.status == "ok" for r in report.results) else 1
 
 
-def cmd_serve(s: Settings, host: str, port: int) -> int:
+def cmd_serve(s: Settings, host: str, port: int, lan: bool = False) -> int:
     import uvicorn
 
+    from .access import lan_address, new_token
     from .api import create_app
 
     if not (REPO_ROOT / "web" / "dist" / "index.html").is_file():
         print("Web app not built yet: run `npm install && npm run build` in web/ (needs Node 18+).")
-    print(f"Open http://{'localhost' if host in ('127.0.0.1', '0.0.0.0') else host}:{port}")
+    if lan:
+        host = "0.0.0.0"
+        if not s.access_token:
+            s = replace(s, access_token=new_token())
+        ip = lan_address()
+        print(f"On this PC:  http://localhost:{port}")
+        if ip:
+            print(f"On your phone (same Wi-Fi):  http://{ip}:{port}/?token={s.access_token}")
+        else:
+            print(f"No network address found. Use http://<this PC's address>:{port}/?token={s.access_token}")
+        print("Windows may ask to allow Python through the firewall: allow it for private networks only.")
+    else:
+        print(f"Open http://{'localhost' if host in ('127.0.0.1', '0.0.0.0') else host}:{port}")
     uvicorn.run(create_app(s), host=host, port=port)
     return 0
 
@@ -236,6 +250,11 @@ def build_parser() -> argparse.ArgumentParser:
     serve = sub.add_parser("serve", help="run the app (backend and web)")
     serve.add_argument("--host", default="127.0.0.1")
     serve.add_argument("--port", type=int, default=8100)
+    serve.add_argument(
+        "--lan",
+        action="store_true",
+        help="also listen on the home network so a phone can open the app (needs a token)",
+    )
     return p
 
 
@@ -254,7 +273,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.cmd == "sketch" and args.sketch_cmd == "bench":
             return cmd_bench(s, args.subgenre, args.takes)
         if args.cmd == "serve":
-            return cmd_serve(s, args.host, args.port)
+            return cmd_serve(s, args.host, args.port, args.lan)
     except EngineError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1

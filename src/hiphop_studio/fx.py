@@ -10,7 +10,7 @@ from dataclasses import dataclass
 import numpy as np
 from scipy import signal
 
-from .arrangement import BEATS_PER_BAR, Event
+from .arrangement import BEATS_PER_BAR, Event, is_music_like
 
 RAMP_MS = 1.5  # click-free edges around mutes, kept inside the muted span's neighbourhood
 LOW_HZ = 200.0  # what "808 only" and "keep 808" leave
@@ -130,16 +130,19 @@ def apply_events(
     """Return processed copies of the lanes. Inputs are not modified."""
     out = {k: v.copy() for k, v in lanes.items()}
     sr = tl.sr
-    music_ref = max(float(np.max(np.abs(lanes["music"]))), 0.05)
+    harmonic = [k for k in out if is_music_like(k)]  # music, the sample and added instruments
+    music_ref = max(max(float(np.max(np.abs(lanes[k]))) for k in harmonic), 0.05)
     ordered = sorted(
         (e for e in events if e.type in ORDER), key=lambda e: (ORDER.index(e.type), e.start_beat)
     )
     for e in ordered:
         s, t = tl.span(e)
         if e.type == "filter":
-            sweep(out["music"], s, t, sr, float(e.cutoff_hz), opening=e.direction == "in")
+            for k in harmonic:
+                sweep(out[k], s, t, sr, float(e.cutoff_hz), opening=e.direction == "in")
         elif e.type == "only_808":
-            mute(out["music"], s, t, sr)
+            for k in harmonic:
+                mute(out[k], s, t, sr)
             keep_lows(out["drums"], s, t, sr)
         elif e.type == "drop_out":
             if e.keep_808:
@@ -148,7 +151,8 @@ def apply_events(
                 mute(out["drums"], s, t, sr)
         elif e.type == "beat_stop":
             for lane in e.stems:
-                mute(out[lane], s, t, sr)
+                for k in harmonic if lane == "music" else [lane]:
+                    mute(out[k], s, t, sr)
     for e in sorted(
         (e for e in events if e.type in ("riser", "producer_tag")), key=lambda e: e.start_beat
     ):

@@ -19,6 +19,9 @@ All engine tests use fakes (a fake ACE-Step API and a fake ComfyUI). No job has 
 | A7 | Speed on real songs: the lane split took about 8 s per minute of audio on the build machine's CPU; render and splice times on a 3-minute song are unmeasured | Long songs may feel slow after each take | Time one 64-bar take |
 | A9 | Vocals (R4) through lego: whether ACE-Step's `lego` task with track `vocals` or `backing_vocals` returns only the new vocal stem, whether it follows the lyrics and the bar region, and whether `HHS_ACESTEP_LEAD_TRACK` and `HHS_ACESTEP_BACKING_TRACK` are the right names | If lego returns the whole mix, the vocal lanes contain the beat again and the mix doubles it. The app warns when a stem follows the beat's rhythm closely | Make vocals for one hook, solo the Lead lane (Studio grid or stems export) and listen. If it has the beat in it, set `HHS_VOCAL_PATH=extract` and try again |
 | A10 | Vocal quality: whether one voice holds across sections and jobs, whether ad-libs land in gaps, whether the voice presets sound like their names, whether lyrics are sung in time | The same seed and voice words are sent every time, which is a request, not a guarantee | Make a 3-section vocal take and listen for voice changes between sections |
+| A11 | Sample mode through `complete`: whether ACE-Step's complete task keeps the sample, follows its tempo and key, and adds only drums and bass when asked for `drums` and `bass` (the class names are guesses, `HHS_ACESTEP_COMPLETE_FIELD` too) | The Drums + 808 lane is the percussive and low-end part of the completed song. If the sample has its own bass or hits, they land there as well as in the Sample lane | Build one song from a soul loop, solo the Drums + 808 lane (stems export) and listen for the sample leaking in |
+| A12 | Tempo and key detection on real records: tuned for loops with a clear pulse | Swung, live-drummer or dense samples may be read at half or double speed, or in the relative key. The screen shows the confidence and lets you correct both | Try three of your own samples. Note any where it was wrong |
+| A13 | Stretch and pitch quality: a phase vocoder written for this app, not a studio warper | Within 5% is fine on tonal loops. Beyond that, or on drum-heavy loops, hits smear. Pitch shifts of more than 4 semitones sound processed | Listen to the preview at +3 and at 98 BPM against a 90 BPM loop |
 | A8 | Windows specifics: starting and stopping ComfyUI and ACE-Step, paths with spaces, and whether `ffmpeg` is on PATH | Without ffmpeg grid lock changes tempo by resampling, which moves pitch slightly, and MP3 export is refused | `hhs doctor` should show ffmpeg; install it if not |
 
 ## B. Approximations in what exists
@@ -51,6 +54,11 @@ All engine tests use fakes (a fake ACE-Step API and a fake ComfyUI). No job has 
 - **Levels are loudness-matched, not mixed.** Each vocal piece is matched to a fixed level (lead
   -20, ad-libs -24, vocalisms -26 dBFS RMS) before the Arrangement level sliders apply.
 
+- **Sample mode keeps Music empty.** The sample and the instruments you add have their own lanes, and
+  the Drums + 808 lane is a DSP split of the completed song, so it can carry some of the sample.
+- **Instruments have no lane level slider until a take has them**, and an added instrument is matched
+  to a fixed level (-22 dBFS RMS) before your sliders apply.
+
 ## C. Left out on purpose, with the release that adds it
 
 | Item | Where it goes |
@@ -60,7 +68,10 @@ All engine tests use fakes (a fake ACE-Step API and a fake ComfyUI). No job has 
 | Reuse one generated hook for the next hook across different lengths | R4 copies only between sections of equal bars (`same as`) |
 | Vocal lane events (a stop that mutes the vocal, a vocal filter) | Events change Drums + 808 and Music only. Vocals follow levels, not events |
 | Pitch or timing correction of vocals, vocal effects (reverb, delay, auto-tune) | Not scheduled |
-| Sample mode, sample screen, Sample lane, "Add instrument here", instrument lanes, practice-only flag | R5 |
+| Waveform view with draggable loop points, warp markers for loops with a drifting tempo | Not scheduled. Loop points are typed or suggested; drift is not corrected |
+| Clean: remove the sample's vocals, or keep one vocal phrase for chops | Not built. Only "without drums" (a filter) exists. Vocal removal needs a separation model |
+| Extra instruments built together with the sample (the Brief's 0 to 2 extras) | Not built. Sample mode clears the Brief instruments; add them per section with "Add an instrument here" |
+| Per-section flips (reverse only in the bridge, say) | Not built. One flip for the whole song; chop varies by section |
 | Beat switch as an Arrangement event (new tempo or key mid-song) | R6 |
 | MiniMax whole-song drafts and their split into lanes | R6 |
 | Harmony lock, Harmony Check rework, LAN access from a phone | R6 |
@@ -68,7 +79,7 @@ All engine tests use fakes (a fake ACE-Step API and a fake ComfyUI). No job has 
 
 ## D. Testing gaps
 
-- No test has touched a GPU or a real model. 227 automated tests use fakes and synthetic audio.
+- No test has touched a GPU or a real model. 268 automated tests use fakes and synthetic audio.
 - The browser smoke runs (real Chromium against the fake engines) were run by hand. They are now kept
   in `scripts/ui/` and are not part of `pytest`. The R1 smoke script was not kept in sync with the
   new tabs.

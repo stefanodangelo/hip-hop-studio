@@ -18,7 +18,7 @@ import numpy as np
 import soundfile as sf
 from scipy import signal
 
-from .arrangement import ALL_LANES, LANE_LABELS, LANES
+from .arrangement import ALL_LANES, LANE_LABELS, LANES, is_lane, lane_label, order_lanes
 from .banned import filter_text
 from .jobs import JobSpec, JobType
 from .projects import NotFound, ProjectError, ProjectStore, Song, Take
@@ -198,6 +198,14 @@ PRESETS: tuple[StudioPreset, ...] = (
         job="clear",
     ),
     StudioPreset(
+        "add_instrument",
+        "Add an instrument here",
+        "Makes one instrument over the beat in the selection and puts it on a lane of its own.",
+        (),
+        "selection",
+        job="instrument",
+    ),
+    StudioPreset(
         "new_melody",
         "New melody, same chords",
         "Makes a new Music part over the rest. Needs the base model.",
@@ -239,10 +247,15 @@ def section_end_for(song: Song, bar: int) -> int | None:
     return None
 
 
+def beat_mix(lanes: dict[str, np.ndarray]) -> np.ndarray:
+    """What an edit's engine hears: the beat, the sample and added instruments, never the vocals."""
+    return sum(v for k, v in lanes.items() if k in LANES or k == "sample" or k.startswith("inst_"))
+
+
 def preset_summary(vocals_ok: bool = True, vocals_why: str = "") -> list[dict[str, Any]]:
     out = []
     for p in PRESETS:
-        ready = vocals_ok or p.job != "vocal"
+        ready = vocals_ok or p.job not in ("vocal", "instrument")
         out.append(
             {
                 "id": p.id, "label": p.label, "help": p.help, "lanes": list(p.lanes),
@@ -290,8 +303,8 @@ class StudioService:
     def _lane_audio(self, song_id: str, take: Take) -> tuple[dict[str, np.ndarray], int]:
         assert take.lanes
         lanes, sr = {}, 0
-        for name in ALL_LANES:  # beat lanes and any vocal lanes the take has
-            if name not in take.lanes:
+        for name in order_lanes(take.lanes):  # beat lanes, the sample, instruments and vocals
+            if not is_lane(name):
                 continue
             path = self.store.resolve_file(song_id, take.lanes[name])
             if not path.is_file():
@@ -305,7 +318,7 @@ class StudioService:
             raise ProjectError(
                 "pick Drums + 808, Music or both"
                 if allowed == LANES
-                else "pick lanes from " + ", ".join(LANE_LABELS[x] for x in allowed)
+                else "pick lanes from " + ", ".join(lane_label(x) for x in allowed)
             )
         return [x for x in allowed if x in lanes]
 
@@ -400,7 +413,7 @@ class StudioService:
 
     def _write_source(self, song_id: str, parent: Take, window: Region) -> Path:
         lanes, sr = self._lane_audio(song_id, parent)
-        mix = lanes["drums"] + lanes["music"]
+        mix = beat_mix(lanes)
         n = len(mix)
         a = bar_sample(window.start, n, parent.bars or 1)
         b = bar_sample(window.end + 1, n, parent.bars or 1)
@@ -474,7 +487,7 @@ class StudioService:
                 )
             new = new[:want] if len(new) >= want else np.pad(new, ((0, want - len(new)), (0, 0)))
 
-            old_mix = (lanes["drums"] + lanes["music"])[w0:w1]
+            old_mix = beat_mix(lanes)[w0:w1]
             # context = the window without the region, which the engine was told to keep
             ctx = np.zeros(len(old_mix), dtype=bool)
             ctx[: s - w0] = True
@@ -521,9 +534,7 @@ class StudioService:
     ) -> None:
         folder = self.store.audio_dir(song_id)
         files = {}
-        for name in ALL_LANES:
-            if name not in lanes:
-                continue
+        for name in order_lanes(lanes):
             path = folder / f"take-{take.id}-{name}.flac"
             write_flac(path, lanes[name], sr)
             files[name] = f"audio/{path.name}"
@@ -557,7 +568,14 @@ class StudioService:
         song = self.store.load(song_id)
         parent = self._base_take(song, take_id)
         assert parent.bars
-        target = self._check_lanes(lanes or list(LANES), ALL_LANES)
+        target = self._check_lanes(
+            lanes or list(LANES),
+            tuple(
+                order_lanes(
+                    ALL_LANES + tuple(k for k in (parent.lanes or {}) if k.startswith("inst_"))
+                )
+            ),
+        )
         src, dst = (
             Region(source_start, source_start + bars - 1),
             Region(target_start, target_start + bars - 1),
@@ -574,7 +592,7 @@ class StudioService:
             "start_bar": dst.start, "end_bar": dst.end, "lanes": target,
             "source_start": src.start, "source_end": src.end, "prompt": "", "removed": [],
         }  # fmt: skip
-        missing = [LANE_LABELS[x] for x in target if x not in (parent.lanes or {})]
+        missing = [lane_label(x) for x in target if x not in (parent.lanes or {})]
         if missing:
             raise ProjectError(f"this take has no {', '.join(missing)} yet")
         updated, [take] = self._new_takes(song_id, parent, 1, edit, "processing")

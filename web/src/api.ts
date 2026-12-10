@@ -1,4 +1,4 @@
-import type { Arrangement, Asset, Brief, Meta, Preview, ProjectSummary, Song } from "./types";
+import type { Arrangement, Asset, Brief, Meta, Preview, ProjectSummary, SampleState, Song } from "./types";
 
 async function call<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(`/api${path}`, {
@@ -44,7 +44,7 @@ export const api = {
   generateSong: (id: string, takes: number) =>
     call<Song>(`/projects/${id}/generate-song`, json("POST", { takes })),
   assets: (id: string) => call<Asset[]>(`/projects/${id}/assets`),
-  uploadAsset: async (id: string, file: File, kind: "tag" | "vocal" = "tag"): Promise<Asset> => {
+  uploadAsset: async (id: string, file: File, kind: "tag" | "vocal" | "sample" = "tag"): Promise<Asset> => {
     const form = new FormData();
     form.append("file", file);
     const res = await fetch(`/api/projects/${id}/assets?kind=${kind}`, { method: "POST", body: form });
@@ -84,6 +84,20 @@ export const api = {
     takeId: string,
     body: { asset: string; start_bar: number; gain_db: number },
   ) => call<Song>(`/projects/${id}/takes/${takeId}/own-lead`, json("POST", body)),
+  sample: (id: string) => call<SampleState>(`/projects/${id}/sample`),
+  sampleSelect: (id: string, file: string) =>
+    call<SampleState>(`/projects/${id}/sample/select`, json("POST", { file })),
+  sampleConfig: (id: string, patch: Record<string, unknown>) =>
+    call<SampleState>(`/projects/${id}/sample/config`, json("POST", patch)),
+  sampleGenerate: (id: string, description: string, count: number) =>
+    call<SampleState>(`/projects/${id}/sample/generate`, json("POST", { description, count })),
+  sampleClear: (id: string) => call<SampleState>(`/projects/${id}/sample/clear`, json("POST")),
+  samplePreviewUrl: (id: string, v: string) => `/api/projects/${id}/sample/preview?v=${v}`,
+  addInstrument: (
+    id: string,
+    takeId: string,
+    body: { instrument: string; start_bar: number; end_bar: number; count: number },
+  ) => call<Song>(`/projects/${id}/takes/${takeId}/instrument`, json("POST", body)),
   stemsUrl: (id: string, takeId: string) => `/api/projects/${id}/takes/${takeId}/stems`,
   engineStop: () => call<Meta["engine"]>("/engine/stop", json("POST")),
   audioUrl: (id: string, takeId: string, v = "") =>

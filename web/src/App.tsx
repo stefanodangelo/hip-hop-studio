@@ -3,6 +3,7 @@ import { api } from "./api";
 import ArrangementEditor from "./Arrangement";
 import BriefForm from "./BriefForm";
 import Studio from "./Studio";
+import SampleTab from "./SampleTab";
 import VocalPlan from "./Vocals";
 import TakeCard from "./TakeCard";
 import type { Arrangement, Asset, Brief, Meta, Preview, ProjectSummary, Song, Take } from "./types";
@@ -31,7 +32,7 @@ export default function App() {
   const [hideDiscarded, setHideDiscarded] = useState(true);
   const [creating, setCreating] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
-  const [tab, setTab] = useState<"brief" | "arrange" | "studio">("brief");
+  const [tab, setTab] = useState<"brief" | "sample" | "arrange" | "studio">("brief");
   const [arr, setArr] = useState<Arrangement | null>(null);
   const [assets, setAssets] = useState<Asset[]>([]);
   const [savedVersion, setSavedVersion] = useState("0");
@@ -127,7 +128,7 @@ export default function App() {
     arrTimer.current = window.setTimeout(() => void flushArr().catch(() => undefined), 600);
   };
 
-  const upload = async (file: File, kind: "tag" | "vocal" = "tag") => {
+  const upload = async (file: File, kind: "tag" | "vocal" | "sample" = "tag") => {
     if (!song) return;
     try {
       await api.uploadAsset(song.id, file, kind);
@@ -300,6 +301,11 @@ export default function App() {
         <button type="button" role="tab" aria-selected={tab === "brief"} className={tab === "brief" ? "on" : ""} onClick={() => setTab("brief")}>
           Brief &amp; takes
         </button>
+        {meta.features.sample && (
+          <button type="button" role="tab" aria-selected={tab === "sample"} className={tab === "sample" ? "on" : ""} onClick={() => setTab("sample")}>
+            Sample
+          </button>
+        )}
         <button type="button" role="tab" aria-selected={tab === "arrange"} className={tab === "arrange" ? "on" : ""} onClick={() => setTab("arrange")}>
           Arrangement
         </button>
@@ -319,7 +325,7 @@ export default function App() {
           ☰
         </button>
         <h1>HipHop Studio</h1>
-        <span className="muted release">{meta.release} · {tab === "studio" ? "studio" : tab === "arrange" ? "arranged beat" : "beat sketchpad"}</span>
+        <span className="muted release">{meta.release} · {tab === "studio" ? "studio" : tab === "arrange" ? "arranged beat" : tab === "sample" ? "sample" : "beat sketchpad"}</span>
         <span className="spacer" />
         <span className={`chip ${engine.ready ? "ok" : ""}`} title="The engine starts when you make a beat">
           {engine.ready ? "● Engine running" : "○ Engine starts on demand"}
@@ -382,7 +388,21 @@ export default function App() {
             </button>
           </div>
         ) : (
-          tab === "studio" && arr ? (
+          tab === "sample" ? (
+            <div className="arrange">
+              {titleBar}
+              <SampleTab
+                songId={song.id}
+                meta={meta}
+                onBrief={(b) => {
+                  setBrief(b);
+                  latest.current = { id: song.id, brief: b };
+                }}
+                onUpload={(f) => upload(f, "sample")}
+                onError={fail}
+              />
+            </div>
+          ) : tab === "studio" && arr ? (
             <div className="arrange">
               {titleBar}
               <Studio
@@ -463,9 +483,12 @@ export default function App() {
 
             <div className="right">
               <div className="make">
-                <button type="button" className="primary big" onClick={() => void generate()} disabled={active}>
+                <button type="button" className="primary big" onClick={() => void generate()} disabled={active || brief.sample.mode !== "none"}>
                   {active ? "Making takes…" : `Make ${brief.takes} take${brief.takes > 1 ? "s" : ""}`}
                 </button>
+                {brief.sample.mode !== "none" && (
+                  <p className="muted small">Sample mode builds whole songs. Use Make song on the Arrangement tab.</p>
+                )}
                 <p className="muted small">
                   {preview
                     ? `${preview.key} · ${preview.bpm} BPM · ${meta.sketch_bars} bars (${Math.round(preview.duration_s)} s). The first take starts the engine, which can take a minute.`

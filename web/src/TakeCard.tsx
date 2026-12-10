@@ -33,6 +33,7 @@ export default function TakeCard({ songId, take, version, stale, onTime, formats
         )}
         {take.status === "processing" && <span className="badge running">Locking to the grid…</span>}
         {take.status === "failed" && <span className="badge bad">Failed</span>}
+        {take.analysis?.sample?.practice_only && <span className="badge bad" title="Uses an uploaded sample">Practice only</span>}
         {take.rating === "keep" && <span className="badge keep">Kept</span>}
         {take.rating === "discard" && <span className="badge">Discarded</span>}
       </header>

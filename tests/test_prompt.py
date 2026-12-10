@@ -175,5 +175,5 @@ def test_later_release_inputs_are_stored_but_refused():
     b = Brief(
         vocals={"layers": ["lead"], "voice": "raspy"}, sample={"mode": "generate"}, engine="minimax"
     )
-    assert len(unsupported(b)) == 2
+    assert len(unsupported(b)) == 1
     assert unsupported(Brief()) == []

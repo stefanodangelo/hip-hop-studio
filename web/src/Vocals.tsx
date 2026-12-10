@@ -34,11 +34,42 @@ export default function VocalPlan({ arrangement, brief, meta, takes, busy, onCha
   const [count, setCount] = useState(1);
   const chosen = finished.find((t) => t.id === takeId) ?? [...finished].reverse().find((t) => !t.parent) ?? finished[finished.length - 1];
 
+  const lanesSeen = new Set(takes.flatMap((t) => Object.keys(t.lanes ?? {})));
+  const extra = [...lanesSeen]
+    .filter((k) => k === "sample" || k.startsWith("inst_"))
+    .sort()
+    .map((k) => ({
+      id: k as AnyLane,
+      label: k === "sample" ? "Sample" : (meta.instruments.find((i) => `inst_${i.id}` === k)?.label ?? k),
+    }));
+  const setLevel = (lane: AnyLane, db: number) => {
+    const levels = { ...arrangement.levels };
+    if (db === 0) delete levels[lane];
+    else levels[lane] = db;
+    onChange({ ...arrangement, levels });
+  };
+  const levelRows = [
+    ...LEVEL_LANES.filter((l) => l.id === "drums" || l.id === "music" || layers.includes(l.id as Layer)),
+    ...extra,
+  ].map((l) => {
+    const db = arrangement.levels[l.id] ?? 0;
+    return (
+      <label key={l.id} className="level">
+        <span>
+          {l.label} <span className="hint">{db > 0 ? "+" : ""}{db} dB</span>
+        </span>
+        <input type="range" aria-label={`${l.label} level`} min={-24} max={12} value={db} onChange={(e) => setLevel(l.id, Number(e.target.value))} />
+      </label>
+    );
+  });
+
   if (layers.length === 0) {
     return (
       <section className="panel">
         <h3>Vocals</h3>
         <p className="muted small">Turn on Lead, Ad-libs or Vocalisms in the Brief to plan vocals for each section.</p>
+        <h3>Levels</h3>
+        <div className="levels">{levelRows}</div>
       </section>
     );
   }
@@ -50,12 +81,6 @@ export default function VocalPlan({ arrangement, brief, meta, takes, busy, onCha
       return { ...s, vocals: next };
     });
     onChange({ ...arrangement, sections });
-  };
-  const setLevel = (lane: AnyLane, db: number) => {
-    const levels = { ...arrangement.levels };
-    if (db === 0) delete levels[lane];
-    else levels[lane] = db;
-    onChange({ ...arrangement, levels });
   };
   const anyOn = arrangement.sections.some((s) => layers.some((l) => s.vocals[l].on));
   const kindLabel = (id: string) => meta.arrangement.section_kinds.find((k) => k.id === id)?.label ?? id;
@@ -170,19 +195,7 @@ export default function VocalPlan({ arrangement, brief, meta, takes, busy, onCha
       </div>
 
       <h3>Levels</h3>
-      <div className="levels">
-        {LEVEL_LANES.filter((l) => l.id === "drums" || l.id === "music" || layers.includes(l.id as Layer)).map((l) => {
-          const db = arrangement.levels[l.id] ?? 0;
-          return (
-            <label key={l.id} className="level">
-              <span>
-                {l.label} <span className="hint">{db > 0 ? "+" : ""}{db} dB</span>
-              </span>
-              <input type="range" aria-label={`${l.label} level`} min={-24} max={12} value={db} onChange={(e) => setLevel(l.id, Number(e.target.value))} />
-            </label>
-          );
-        })}
-      </div>
+      <div className="levels">{levelRows}</div>
 
       <h3>Make vocals</h3>
       {finished.length === 0 ? (

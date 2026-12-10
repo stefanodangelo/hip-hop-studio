@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 from typing import Any
 
@@ -25,6 +26,7 @@ from .config import Settings
 from .engine_manager import EngineManager
 from .export import FORMATS, ExportUnavailable, export_take
 from .features import AVAILABLE_FROM, FEATURES, RELEASE, unsupported
+from .keycheck import NOTES
 from .phrases import (
     ADLIB_DELIVERY,
     ADLIB_DENSITY,
@@ -39,10 +41,12 @@ from .phrases import (
     VOCALISM_KIND,
     VOICE_PRESETS,
 )
-from .projects import NotFound, ProjectError, ProjectStore, Rating, Song, slugify
+from .projects import NotFound, ProjectError, ProjectStore, Rating, Song, Take, slugify
 from .prompt import SKETCH_BARS, build_prompt, preset_brief
 from .regions import CONTEXT_BARS
 from .render import stems_zip
+from .sample_service import SampleService
+from .sample_service import ready as sample_ready
 from .sketch import SketchService
 from .songrender import SongRenderer
 from .studio import MAX_REGION_BARS, PRESET_BY_ID, StudioService, preset_summary
@@ -125,6 +129,22 @@ class OwnLeadRequest(BaseModel):
     gain_db: float = Field(0.0, ge=-24.0, le=12.0)
 
 
+class SelectSample(BaseModel):
+    file: str
+
+
+class GenerateSample(BaseModel):
+    description: str = Field("", max_length=300)
+    count: int = Field(1, ge=1, le=3)
+
+
+class InstrumentRequest(BaseModel):
+    instrument: str
+    start_bar: int = Field(ge=1, le=128)
+    end_bar: int = Field(ge=1, le=128)
+    count: int = Field(1, ge=1, le=4)
+
+
 class RatingRequest(BaseModel):
     rating: Rating | None = None
 
@@ -138,6 +158,7 @@ def build_router(
     renderer: SongRenderer,
     vocals: VocalService,
     settings: Settings,
+    samples: SampleService,
 ) -> APIRouter:
     router = APIRouter(prefix="/api")
 
@@ -167,6 +188,28 @@ def build_router(
             "key_roots": KEY_ROOTS,
             "presets": {k: preset_brief(k).model_dump() for k in PRESETS},
             "export_formats": list(FORMATS),
+            "sample": {
+                "available": FEATURES["sample"],
+                "can_build": sample_ready(settings, backend)[0],
+                "why": sample_ready(settings, backend)[1],
+                "can_generate": backend == "acestep-api",
+                "flips": [
+                    {"id": "loop", "label": "Loop as is"},
+                    {"id": "chop", "label": "Chop and re-sequence"},
+                    {"id": "reverse", "label": "Reverse"},
+                ],
+                "times": [
+                    {"id": "normal", "label": "Normal"},
+                    {"id": "half", "label": "Half time"},
+                    {"id": "double", "label": "Double time"},
+                ],
+                "cleans": [
+                    {"id": "none", "label": "As recorded"},
+                    {"id": "no_drums", "label": "Without drums"},
+                ],
+                "loop_bars": [1, 2, 4, 8],
+                "key_roots": list(NOTES),
+            },
             "vocals": {
                 "available": vocals_ok,
                 "why": vocals_why,
@@ -256,7 +299,23 @@ def build_router(
         problems = unsupported(brief)
         if problems:
             raise HTTPException(422, "; ".join(problems))
-        return guard(lambda: store.update(song_id, lambda s: setattr(s, "brief", brief)))
+
+        def change(s: Song) -> None:
+            if s.brief.sample.mode != "none":
+                # the Sample screen owns the sample, the tempo and the key while a sample is in use
+                brief.sample = s.brief.sample
+                brief.bpm, brief.key_root, brief.key_colour = (
+                    s.brief.bpm,
+                    s.brief.key_root,
+                    s.brief.key_colour,
+                )
+                brief.instruments, brief.lead = [], None
+                brief.engine = "acestep"
+            elif brief.sample.mode != "none" or brief.sample.file:
+                raise ProjectError("use the Sample tab to pick a sample")
+            s.brief = brief
+
+        return guard(lambda: store.update(song_id, change))
 
     @router.patch("/projects/{song_id}")
     def rename(song_id: str, req: Rename) -> Song:
@@ -343,6 +402,42 @@ def build_router(
             lambda: vocals.place_lead(song_id, take_id, req.asset, req.start_bar, req.gain_db)
         )
 
+    @router.get("/projects/{song_id}/sample")
+    def sample_state(song_id: str) -> dict[str, Any]:
+        return guard(lambda: samples.state(song_id))
+
+    @router.post("/projects/{song_id}/sample/select")
+    def sample_select(song_id: str, req: SelectSample) -> dict[str, Any]:
+        guard(lambda: samples.select(song_id, req.file))
+        return samples.state(song_id)
+
+    @router.post("/projects/{song_id}/sample/config")
+    def sample_config(song_id: str, patch: dict[str, Any]) -> dict[str, Any]:
+        guard(lambda: samples.configure(song_id, patch))
+        return samples.state(song_id)
+
+    @router.post("/projects/{song_id}/sample/generate", status_code=202)
+    def sample_generate(song_id: str, req: GenerateSample) -> dict[str, Any]:
+        guard(lambda: samples.generate(song_id, req.description, req.count))
+        return samples.state(song_id)
+
+    @router.post("/projects/{song_id}/sample/clear")
+    def sample_clear(song_id: str) -> dict[str, Any]:
+        guard(lambda: samples.clear(song_id))
+        return samples.state(song_id)
+
+    @router.get("/projects/{song_id}/sample/preview")
+    def sample_preview(song_id: str, v: str = "") -> FileResponse:  # noqa: ARG001
+        return FileResponse(guard(lambda: samples.preview_path(song_id)), media_type="audio/wav")
+
+    @router.post("/projects/{song_id}/takes/{take_id}/instrument", status_code=202)
+    def add_instrument(song_id: str, take_id: str, req: InstrumentRequest) -> Song:
+        return guard(
+            lambda: vocals.add_instrument(
+                song_id, take_id, req.instrument, req.start_bar, req.end_bar, req.count
+            )
+        )
+
     @router.get("/projects/{song_id}/assets")
     def list_assets(song_id: str) -> list[dict[str, object]]:
         guard(lambda: store.load(song_id))
@@ -355,6 +450,8 @@ def build_router(
         kind: str = "tag",
     ) -> dict[str, object]:
         guard(lambda: store.load(song_id))
+        if kind not in ("tag", "vocal", "sample"):
+            raise HTTPException(422, "kind must be tag, vocal or sample")
         content = await file.read()
         return guard(
             lambda: renderer.save_asset(song_id, file.filename or "tag.wav", content, kind)
@@ -384,6 +481,23 @@ def build_router(
             raise HTTPException(404, "the audio file is missing from the project folder")
         return song, take, path
 
+    def _practice(take: Take) -> bool:
+        return bool(((take.analysis or {}).get("sample") or {}).get("practice_only"))
+
+    def _practice_suffix(take: Take) -> str:
+        return "-practice-only" if _practice(take) else ""
+
+    def _song_json(song: Song, take: Take) -> str:
+        data = json.loads(song.model_dump_json())
+        if _practice(take):
+            data["practice_only"] = True
+            data["practice_only_note"] = (
+                "This take uses an uploaded sample. Sampling a released record needs permission "
+                "from the owners of the recording and the composition before the song is released. "
+                "Use a generated sample for a release. General information, not legal advice."
+            )
+        return json.dumps(data, indent=2)
+
     @router.get("/projects/{song_id}/takes/{take_id}/audio")
     def audio(song_id: str, take_id: str) -> FileResponse:
         _, _, path = _take_file(song_id, take_id)
@@ -394,7 +508,7 @@ def build_router(
         if format not in FORMATS:
             raise HTTPException(422, f"format must be one of {', '.join(FORMATS)}")
         song, take, path = _take_file(song_id, take_id)
-        stem = f"{slugify(song.title)}-take-{take.number}"
+        stem = f"{slugify(song.title)}-take-{take.number}{_practice_suffix(take)}"
         try:
             out = export_take(path, format, store.exports_dir(song_id), stem)
         except ExportUnavailable as exc:
@@ -408,8 +522,8 @@ def build_router(
         if take.kind != "song" or take.status != "ok":
             raise HTTPException(409, "only finished song takes have stems")
         rendered, sr = guard(lambda: renderer.rendered(song, take))
-        name = f"{slugify(song.title)}-take-{take.number}"
-        data = stems_zip(rendered, sr, song.model_dump_json(indent=2), name)
+        name = f"{slugify(song.title)}-take-{take.number}{_practice_suffix(take)}"
+        data = stems_zip(rendered, sr, _song_json(song, take), name)
         return Response(
             data,
             media_type="application/zip",

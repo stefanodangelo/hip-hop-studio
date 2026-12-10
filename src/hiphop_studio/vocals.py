@@ -19,7 +19,14 @@ from typing import Any
 import numpy as np
 import soundfile as sf
 
-from .arrangement import LANE_LABELS, VOCAL_LANES, Arrangement, Section
+from .arrangement import (
+    INSTRUMENT_PREFIX,
+    LANE_LABELS,
+    VOCAL_LANES,
+    Arrangement,
+    Section,
+    lane_label,
+)
 from .banned import filter_text
 from .config import Settings
 from .jobs import JobResult, JobSpec, JobType
@@ -27,12 +34,14 @@ from .phrases import (
     ADLIB_DELIVERY,
     ADLIB_DENSITY,
     DEFAULT_VOICE,
+    INSTRUMENTS,
     LEAD_DELIVERY,
     LYRIC_TAG,
     SECTION_LABELS,
     VOCALISM_DELIVERY,
     VOCALISM_KIND,
     VOICE_PRESETS,
+    instrument_track,
 )
 from .projects import ProjectError, Song, Take
 from .regions import (
@@ -66,9 +75,18 @@ class Step:
     detail: str  # the layer's delivery words, added to the caption
     lyrics: str
     copy_from: tuple[int, int] | None = None  # copy this bar range instead of making audio
+    lane: str = ""  # the lane it fills; the layer's own lane when empty
+    track: str = ""  # ACE-Step track class; chosen from the layer when empty
+    target_db: float | None = None  # RMS level to match; the layer's default when empty
+
+    @property
+    def target(self) -> str:
+        return self.lane or self.layer
 
     @property
     def label(self) -> str:
+        if self.layer == "instrument":
+            return f"{lane_label(self.lane)}, bars {self.start}–{self.end}"
         sec = SECTION_LABELS[self.section.kind]
         return f"{LAYER_LABEL[self.layer]}, {sec} bars {self.start}–{self.end}"
 
@@ -334,6 +352,51 @@ class VocalService:
             raise ProjectError(f"placing the lead failed: {exc}") from None
         return self.store.load(song_id)
 
+    def add_instrument(
+        self, song_id: str, take_id: str, instrument: str, start_bar: int, end_bar: int, count: int
+    ) -> Song:
+        """ "Add instrument here": one instrument over the selected bars, on a lane of its own."""
+        ok, why = ready(self.settings, self.base.backend)
+        if not ok:
+            raise ProjectError(why)
+        if instrument not in INSTRUMENTS:
+            raise ProjectError("pick an instrument from the list")
+        if not 1 <= count <= 4:
+            raise ProjectError("versions must be 1 to 4")
+        song = self.store.load(song_id)
+        parent = self.studio._base_take(song, take_id)
+        assert parent.bars
+        region = Region(start_bar, end_bar)
+        try:
+            region.check(parent.bars)
+        except ValueError as exc:
+            raise ProjectError(str(exc)) from None
+        if end_bar - start_bar + 1 > MAX_VOCAL_BARS:
+            raise ProjectError(f"add an instrument to at most {MAX_VOCAL_BARS} bars at a time")
+        inst = INSTRUMENTS[instrument]
+        lane = INSTRUMENT_PREFIX + instrument
+        phrase = inst.for_subgenre(song.brief.subgenre)
+        step = Step(
+            "instrument",
+            song.arrangement.sections[0],
+            start_bar,
+            end_bar,
+            phrase,
+            "[Instrumental]",
+            lane=lane,
+            track=instrument_track(instrument),
+            target_db=-22.0,
+        )
+        edit = {
+            "kind": "instrument", "preset": "add_instrument", "label": f"Add {inst.label}",
+            "start_bar": start_bar, "end_bar": end_bar, "lanes": [lane], "prompt": phrase,
+            "removed": [], "steps_total": 1, "steps_done": 0, "failed": [],
+        }  # fmt: skip
+        updated, created = self.studio._new_takes(song_id, parent, count, edit, "queued")
+        for k, take in enumerate(created):
+            self._runner.submit(self._run_take, song_id, parent, take, [step], "", k)
+        return updated
+
     # -- the run ---------------------------------------------------------------------------------
     def _run_take(
         self, song_id: str, parent: Take, take: Take, steps: list[Step], voice: str, k: int
@@ -344,7 +407,10 @@ class VocalService:
                 return  # deleted while it waited
             lanes, sr = self.studio._lane_audio(song_id, parent)
             n = len(lanes["drums"])
-            for lane in VOCAL_LANES:
+            for lane in {
+                *(VOCAL_LANES if any(st.layer != "instrument" for st in steps) else ()),
+                *(st.target for st in steps),
+            }:
                 lanes.setdefault(lane, np.zeros((n, 2), dtype="float32"))
             caption = re.sub(r",?\s*instrumental, no vocals\s*$", "", parent.caption).strip(", ")
             outcomes: list[StepOutcome] = []
@@ -380,9 +446,19 @@ class VocalService:
         take.edit = edit
         self.base._mark(song_id, take.id, edit=edit)
 
-    def _source_mix(self, lanes: dict[str, np.ndarray], layer: str) -> np.ndarray:
-        """What the layer hears: the beat, plus the layers made before it."""
-        parts = ["drums", "music", *LAYERS[: LAYERS.index(layer)]]
+    def _source_mix(self, lanes: dict[str, np.ndarray], step: Step) -> np.ndarray:
+        """What a step hears. A vocal layer: the beat plus the layers before it. An instrument:
+        the beat, the sample and the other instruments, never the vocals."""
+        if step.layer == "instrument":
+            parts = [
+                k
+                for k in lanes
+                if k in ("drums", "music", "sample")
+                or (k.startswith(INSTRUMENT_PREFIX) and k != step.lane)
+            ]
+        else:
+            parts = ["drums", "music", *(["sample"] if "sample" in lanes else [])]
+            parts += LAYERS[: LAYERS.index(step.layer)]
         return np.clip(sum(lanes[p] for p in parts), -1.0, 1.0)
 
     def _do_step(
@@ -403,8 +479,8 @@ class VocalService:
         if step.copy_from:
             a, b = step.copy_from
             ss = bar_sample(a, n, parent.bars)
-            piece = lanes[step.layer][ss : ss + (e - s)]
-            lanes[step.layer] = splice(lanes[step.layer], piece, s, s, e, sr)
+            piece = lanes[step.target][ss : ss + (e - s)]
+            lanes[step.target] = splice(lanes[step.target], piece, s, s, e, sr)
             return [f"copied from bars {a}–{b}"]
 
         region = Region(step.start, step.end)
@@ -414,12 +490,12 @@ class VocalService:
             bar_sample(window.end + 1, n, parent.bars),
         )
         bar_s = 240.0 / parent.bpm
-        src_mix = self._source_mix(lanes, step.layer)[w0:w1]
+        src_mix = self._source_mix(lanes, step)[w0:w1]
         folder = self.store.audio_dir(song_id) / "_tmp"
         folder.mkdir(parents=True, exist_ok=True)
-        src = folder / f"vocal-src-{take.id}-{step.layer}-{step.start}.wav"
+        src = folder / f"vocal-src-{take.id}-{step.target}-{step.start}.wav"
         sf.write(str(src), src_mix, sr, subtype="PCM_24")
-        track = (
+        track = step.track or (
             self.settings.acestep_lead_track
             if step.layer == "lead"
             else self.settings.acestep_backing_track
@@ -436,7 +512,7 @@ class VocalService:
             if self.settings.vocal_path == "extract":
                 mid = self._job(
                     song_id, take,
-                    JobSpec(JobType.REPAINT, source_audio=src, label=f"repaint/{step.layer}", **common),
+                    JobSpec(JobType.REPAINT, source_audio=src, label=f"repaint/{step.target}", **common),
                 )  # fmt: skip
                 spec = JobSpec(
                     JobType.EXTRACT, track=track, model="base", source_audio=Path(mid),
@@ -514,7 +590,9 @@ class VocalService:
         level = rms(stem[a:b])
         if level < 1e-5:
             raise RuntimeError("the engine returned silence")
-        want_rms = 10 ** (TARGET_RMS_DB[step.layer] / 20)
+        want_rms = 10 ** (
+            (step.target_db if step.target_db is not None else TARGET_RMS_DB[step.layer]) / 20
+        )
         gain = float(
             np.clip(want_rms / level, 10 ** (-MAX_LEVEL_DB / 20), 10 ** (MAX_LEVEL_DB / 20))
         )
@@ -526,6 +604,6 @@ class VocalService:
                 f"the file follows the beat's rhythm closely ({match:.2f}); it may contain the beat, "
                 "so listen on its own and consider HHS_VOCAL_PATH=extract"
             )
-        lanes[step.layer] = splice(lanes[step.layer], stem, w0, s, e, sr)
+        lanes[step.target] = splice(lanes[step.target], stem, w0, s, e, sr)
         notes.append(f"level {20 * np.log10(gain):+.1f} dB")
         return notes

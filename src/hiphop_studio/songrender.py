@@ -13,7 +13,7 @@ import numpy as np
 import soundfile as sf
 from scipy import signal
 
-from .arrangement import ALL_LANES, LANES
+from .arrangement import LANES, is_lane
 from .projects import NotFound, ProjectError, ProjectStore, Song, Take
 from .render import Rendered, read_lanes, render, render_key, write_flac
 
@@ -23,6 +23,15 @@ MAX_ASSET_SECONDS = 30.0
 MAX_VOCAL_ASSET_BYTES = 80 * 1024 * 1024
 MAX_VOCAL_ASSET_SECONDS = 300.0
 VOCAL_PREFIX = "vocal_"  # uploaded lead vocals are kept apart from producer tags by name
+SAMPLE_PREFIX = "sample_"  # R5: loops for sample mode, uploaded or generated
+MAX_SAMPLE_ASSET_BYTES = 60 * 1024 * 1024
+MAX_SAMPLE_ASSET_SECONDS = 240.0
+
+
+def asset_kind(name: str) -> str:
+    if name.startswith(VOCAL_PREFIX):
+        return "vocal"
+    return "sample" if name.startswith(SAMPLE_PREFIX) else "tag"
 
 
 def safe_asset_name(name: str) -> str:
@@ -80,12 +89,20 @@ class SongRenderer:
     def save_asset(
         self, song_id: str, filename: str, content: bytes, kind: str = "tag"
     ) -> dict[str, object]:
-        vocal = kind == "vocal"
-        if len(content) > (MAX_VOCAL_ASSET_BYTES if vocal else MAX_ASSET_BYTES):
-            raise ProjectError("that file is over 80 MB" if vocal else "that file is over 20 MB")
+        vocal, sample = kind == "vocal", kind == "sample"
+        big = (
+            MAX_VOCAL_ASSET_BYTES
+            if vocal
+            else MAX_SAMPLE_ASSET_BYTES
+            if sample
+            else MAX_ASSET_BYTES
+        )
+        if len(content) > big:
+            raise ProjectError(f"that file is over {big // (1024 * 1024)} MB")
         name = safe_asset_name(filename)
-        if vocal and not name.startswith(VOCAL_PREFIX):
-            name = VOCAL_PREFIX + name
+        prefix = VOCAL_PREFIX if vocal else SAMPLE_PREFIX if sample else ""
+        if prefix and not name.startswith(prefix):
+            name = prefix + name
         folder = self.store.assets_dir(song_id)
         folder.mkdir(parents=True, exist_ok=True)
         path = folder / name
@@ -95,12 +112,16 @@ class SongRenderer:
         except ProjectError:
             path.unlink(missing_ok=True)
             raise
-        limit = MAX_VOCAL_ASSET_SECONDS if vocal else MAX_ASSET_SECONDS
+        limit = (
+            MAX_VOCAL_ASSET_SECONDS
+            if vocal
+            else MAX_SAMPLE_ASSET_SECONDS
+            if sample
+            else MAX_ASSET_SECONDS
+        )
         if len(data) / sr > limit:
             path.unlink(missing_ok=True)
-            raise ProjectError(
-                f"{'vocal files' if vocal else 'tags'} are limited to {limit:g} seconds"
-            )
+            raise ProjectError(f"{kind} files are limited to {limit:g} seconds")
         return {"name": name, "duration_s": round(len(data) / sr, 2), "kind": kind}
 
     def list_assets(self, song_id: str) -> list[dict[str, object]]:
@@ -114,7 +135,7 @@ class SongRenderer:
                         {
                             "name": p.name,
                             "duration_s": round(len(data) / sr, 2),
-                            "kind": "vocal" if p.name.startswith(VOCAL_PREFIX) else "tag",
+                            "kind": asset_kind(p.name),
                         }
                     )
                 except ProjectError:
@@ -142,7 +163,7 @@ class SongRenderer:
             raise ProjectError("this take has no lanes to render")
         if any(name not in take.lanes for name in LANES):
             raise ProjectError("this take has no lanes to render")
-        return {k: Path(v) for k, v in take.lanes.items() if k in ALL_LANES}
+        return {k: Path(v) for k, v in take.lanes.items() if is_lane(k)}
 
     def _events(self, song: Song, take: Take):  # noqa: ANN202
         limit = (take.bars or 0) * 4

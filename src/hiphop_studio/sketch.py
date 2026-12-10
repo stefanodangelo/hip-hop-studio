@@ -11,7 +11,9 @@ import shutil
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from typing import Any
 
+import numpy as np
 import soundfile as sf
 
 from .engine_manager import EngineManager
@@ -40,6 +42,7 @@ class SketchService:
         self.backend = backend
         self._post = ThreadPoolExecutor(max_workers=1, thread_name_prefix="post")
         self._lock = threading.Lock()
+        self.sample: Any = None  # the SampleService, set by it when the app starts
 
     def close(self) -> None:
         self._post.shutdown(wait=False, cancel_futures=True)
@@ -52,6 +55,14 @@ class SketchService:
             if not song.arrangement.sections:
                 problems.append("Add at least one section on the Arrangement screen first.")
             problems += song.arrangement.problems()
+        if self.sample and self.sample.active(song):
+            if kind == "song":
+                problems += self.sample.check_build(song)
+            else:
+                problems.append(
+                    "Sample mode builds songs: use Make song on the Arrangement tab, "
+                    "or clear the sample on the Sample tab"
+                )
         if problems:
             raise ProjectError("; ".join(problems))
         pending = sum(t.status in BUSY for t in song.takes)
@@ -95,7 +106,27 @@ class SketchService:
         return self.generate(song_id, count, kind="song")
 
     def _submit(self, song_id: str, take: Take, prompt: EnginePrompt) -> None:
-        spec = JobSpec(
+        song = self.store.load(song_id)
+        if take.kind == "song" and self.sample and self.sample.active(song):
+            try:
+                spec = self.sample.job_spec(song, take, prompt)
+            except Exception as exc:  # noqa: BLE001
+                self._mark(song_id, take.id, status="failed", error=f"sample: {exc}")
+                return
+        else:
+            spec = self._generate_spec(song_id, take, prompt)
+        tmp = self.store.audio_dir(song_id) / "_tmp"
+        self.jobs.submit(
+            self.backend,
+            spec,
+            out_dir=tmp,
+            before=lambda: self.manager.ensure(self.backend),
+            on_start=lambda _r: self._mark(song_id, take.id, status="running"),
+            on_done=lambda r: self._finish(song_id, take, prompt, r),
+        )
+
+    def _generate_spec(self, song_id: str, take: Take, prompt: EnginePrompt) -> JobSpec:
+        return JobSpec(
             JobType.GENERATE,
             prompt=prompt.caption,
             lyrics=prompt.lyrics,
@@ -105,15 +136,6 @@ class SketchService:
             key=prompt.key,
             seed=take.seed,
             label=f"{song_id}/{take.id}",
-        )
-        tmp = self.store.audio_dir(song_id) / "_tmp"
-        self.jobs.submit(
-            self.backend,
-            spec,
-            out_dir=tmp,
-            before=lambda: self.manager.ensure(self.backend),
-            on_start=lambda _r: self._mark(song_id, take.id, status="running"),
-            on_done=lambda r: self._finish(song_id, take, prompt, r),
         )
 
     def _mark(self, song_id: str, take_id: str, **fields: object) -> None:
@@ -133,6 +155,8 @@ class SketchService:
     def _finish(self, song_id: str, take: Take, prompt: EnginePrompt, record: JobRecord) -> None:
         result = record.result
         assert result is not None
+        if self.sample:
+            self.sample.release(take.id)
         if result.status != "ok" or not result.outputs:
             self._mark(
                 song_id, take.id, status="failed", seconds=result.seconds,
@@ -190,8 +214,15 @@ class SketchService:
             mix_path = audio_dir / f"take-{take.id}.flac"
             write_flac(mix_path, locked, sr)
             split = split_drums_music(locked, sr)
+            parts = {"drums": split.drums, "music": split.music}
+            song = self.store.load(song_id)
+            if self.sample and self.sample.active(song):
+                parts, sample_info = self.sample.lanes(song_id, take, locked, sr, split)
+                analysis["sample"] = sample_info
+                locked = np.clip(sum(parts.values()), -1.0, 1.0).astype("float32")
+                write_flac(mix_path, locked, sr)
             lanes = {}
-            for name, data in (("drums", split.drums), ("music", split.music)):
+            for name, data in parts.items():
                 path = audio_dir / f"take-{take.id}-{name}.flac"
                 write_flac(path, data, sr)
                 lanes[name] = f"audio/{path.name}"

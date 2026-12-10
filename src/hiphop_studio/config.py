@@ -1,0 +1,146 @@
+"""Settings, read from HHS_* environment variables and an optional .env file."""
+
+from __future__ import annotations
+
+import os
+import shlex
+import sys
+from collections.abc import Mapping
+from dataclasses import dataclass
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+ENV_PREFIX = "HHS_"
+
+
+def parse_dotenv(text: str) -> dict[str, str]:
+    """Parse KEY=VALUE lines. Blank lines and lines starting with # are ignored."""
+    values: dict[str, str] = {}
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, _, value = line.partition("=")
+        value = value.strip()
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+            value = value[1:-1]
+        values[key.strip()] = value
+    return values
+
+
+def _flag(value: str | None, default: bool) -> bool:
+    if value is None or value.strip() == "":
+        return default
+    return value.strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _path(value: str | None) -> Path | None:
+    return Path(value).expanduser() if value and value.strip() else None
+
+
+def _words(value: str | None, default: tuple[str, ...]) -> tuple[str, ...]:
+    if not value or not value.strip():
+        return default
+    return tuple(tok.strip('"') for tok in shlex.split(value, posix=os.name != "nt"))
+
+
+def _number(value: str | None, default: float) -> float:
+    if value is None or value.strip() == "":
+        return default
+    return float(value)
+
+
+@dataclass(frozen=True)
+class Settings:
+    # ComfyUI
+    comfy_root: Path | None = None
+    comfy_python: Path | None = None
+    comfy_host: str = "127.0.0.1"
+    comfy_port: int = 8188
+    comfy_extra_args: tuple[str, ...] = ()
+    comfy_checkpoint: str = "ace_step_1.5_turbo_aio.safetensors"
+    comfy_base_checkpoint: str | None = None
+    # ACE-Step REST API server
+    acestep_root: Path | None = None
+    acestep_command: tuple[str, ...] = ("uv", "run", "acestep-api")
+    acestep_host: str = "127.0.0.1"
+    acestep_port: int = 8001
+    acestep_api_key: str | None = None
+    acestep_turbo_model: str | None = None
+    acestep_base_model: str | None = None
+    acestep_thinking: bool = False
+    acestep_track_field: str = "track_name"
+    acestep_complete_field: str = "complete_track_classes"
+    # App
+    data_dir: Path = REPO_ROOT / "data"
+    workflows_dir: Path = REPO_ROOT / "workflows"
+    job_timeout_s: float = 1200.0
+    startup_timeout_s: float = 300.0
+    vram_poll_s: float = 0.5
+    gpu_index: int = 0
+
+    @property
+    def comfy_url(self) -> str:
+        return f"http://{self.comfy_host}:{self.comfy_port}"
+
+    @property
+    def acestep_url(self) -> str:
+        return f"http://{self.acestep_host}:{self.acestep_port}"
+
+    def comfy_python_path(self) -> Path:
+        """The interpreter that runs ComfyUI: explicit setting, else the venv inside its folder."""
+        if self.comfy_python is not None:
+            return self.comfy_python
+        if self.comfy_root is not None:
+            for rel in (
+                "venv/Scripts/python.exe",
+                "venv/bin/python",
+                ".venv/Scripts/python.exe",
+                ".venv/bin/python",
+                "../python_embeded/python.exe",
+            ):
+                candidate = self.comfy_root / rel
+                if candidate.is_file():
+                    return candidate
+        return Path(sys.executable)
+
+    @classmethod
+    def from_env(
+        cls,
+        env: Mapping[str, str] | None = None,
+        dotenv: Path | None = REPO_ROOT / ".env",
+    ) -> Settings:
+        merged: dict[str, str] = {}
+        if dotenv is not None and dotenv.is_file():
+            merged.update(parse_dotenv(dotenv.read_text(encoding="utf-8")))
+        merged.update(os.environ if env is None else env)
+
+        def get(name: str) -> str | None:
+            return merged.get(ENV_PREFIX + name)
+
+        d = cls()
+        return cls(
+            comfy_root=_path(get("COMFY_ROOT")),
+            comfy_python=_path(get("COMFY_PYTHON")),
+            comfy_host=get("COMFY_HOST") or d.comfy_host,
+            comfy_port=int(_number(get("COMFY_PORT"), d.comfy_port)),
+            comfy_extra_args=_words(get("COMFY_ARGS"), ()),
+            comfy_checkpoint=get("COMFY_CHECKPOINT") or d.comfy_checkpoint,
+            comfy_base_checkpoint=get("COMFY_BASE_CHECKPOINT") or None,
+            acestep_root=_path(get("ACESTEP_ROOT")),
+            acestep_command=_words(get("ACESTEP_COMMAND"), d.acestep_command),
+            acestep_host=get("ACESTEP_HOST") or d.acestep_host,
+            acestep_port=int(_number(get("ACESTEP_PORT"), d.acestep_port)),
+            acestep_api_key=get("ACESTEP_API_KEY") or None,
+            acestep_turbo_model=get("ACESTEP_TURBO_MODEL") or None,
+            acestep_base_model=get("ACESTEP_BASE_MODEL") or None,
+            acestep_thinking=_flag(get("ACESTEP_THINKING"), d.acestep_thinking),
+            acestep_track_field=get("ACESTEP_TRACK_FIELD") or d.acestep_track_field,
+            acestep_complete_field=get("ACESTEP_COMPLETE_FIELD") or d.acestep_complete_field,
+            data_dir=_path(get("DATA_DIR")) or d.data_dir,
+            workflows_dir=_path(get("WORKFLOWS_DIR")) or d.workflows_dir,
+            job_timeout_s=_number(get("JOB_TIMEOUT_S"), d.job_timeout_s),
+            startup_timeout_s=_number(get("STARTUP_TIMEOUT_S"), d.startup_timeout_s),
+            vram_poll_s=_number(get("VRAM_POLL_S"), d.vram_poll_s),
+            gpu_index=int(_number(get("GPU_INDEX"), d.gpu_index)),
+        )

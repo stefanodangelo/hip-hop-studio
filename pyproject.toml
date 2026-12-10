@@ -1,0 +1,42 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "hiphop-studio"
+version = "0.0.1"
+description = "HipHop Studio: AI-assisted hip-hop beat and song studio (R0: engine spike)"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "fastapi>=0.110",
+    "uvicorn>=0.29",
+    "httpx>=0.27",
+    "numpy>=1.26",
+    "soundfile>=0.12",
+]
+
+[project.optional-dependencies]
+dev = [
+    "python-multipart>=0.0.9",
+    "pytest>=8",
+    "ruff>=0.5",
+]
+
+[project.scripts]
+hhs = "hiphop_studio.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/hiphop_studio"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src", "."]
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]
+ignore = ["E501"]  # the formatter wraps code; long message strings are fine

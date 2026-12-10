@@ -10,8 +10,8 @@ import uvicorn
 from fastapi.testclient import TestClient
 from hiphop_studio.api import create_app
 from hiphop_studio.config import Settings
-from hiphop_studio.engines import AceStepEngine, ComfyClient, ComfyEngine
-from tests.fakes import make_acestep_app, make_comfy_app
+from hiphop_studio.engines import AceStepEngine, ComfyClient, ComfyEngine, MiniMaxEngine
+from tests.fakes import make_acestep_app, make_comfy_app, make_minimax_app
 import httpx
 
 
@@ -35,8 +35,14 @@ s = dataclasses.replace(
     acestep_turbo_model="t",
     acestep_base_model="b",
     job_timeout_s=30,
+    minimax_api_key="fake-key",
 )
-ace = AceStepEngine(s, http=TestClient(make_acestep_app()), poll_s=0.05)
+ace = AceStepEngine(s, http=TestClient(make_acestep_app(band_stems=True)), poll_s=0.05)
+minimax = MiniMaxEngine(s, http=TestClient(make_minimax_app(api_key="fake-key", bars=32, vocals=True)))
 comfy = ComfyEngine(ComfyClient("http://x", http=TestClient(make_comfy_app()), poll_s=0), s)
-app = create_app(s, {"acestep-api": ace, "comfyui": comfy}, processes={"acestep-api": FakeProc()})
+app = create_app(
+    s,
+    {"acestep-api": ace, "comfyui": comfy, "minimax-api": minimax},
+    processes={"acestep-api": FakeProc()},
+)
 uvicorn.run(app, host="127.0.0.1", port=8123, log_level="warning")

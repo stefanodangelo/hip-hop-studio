@@ -57,6 +57,7 @@ export type Brief = {
   sample: SampleSpec;
   loop_bars: number;
   vocals: { layers: string[]; voice: string };
+  harmony: { lock: boolean; progression: string | null };
   seed: number;
   takes: number;
   engine: string;
@@ -66,9 +67,13 @@ export type Brief = {
 export type KeyCheck = {
   key: string;
   wanted: string;
-  verdict: "ok" | "drift";
+  verdict: "ok" | "drift" | "unsure";
   message: string;
   confidence: number;
+  lane?: string;
+  asked_score?: number;
+  relative_score?: number;
+  relative?: string;
 };
 
 export type Lane = "drums" | "music";
@@ -113,7 +118,8 @@ export type Arrangement = { sections: Section[]; events: ArrEvent[]; levels: Par
 export type Asset = { name: string; duration_s: number; kind: "tag" | "vocal" | "sample" };
 
 export type TakeEdit = {
-  kind: "repaint" | "copy" | "vocal" | "clear" | "own_lead" | "instrument";
+  kind: "repaint" | "copy" | "vocal" | "clear" | "own_lead" | "instrument" | "move" | "beat_switch";
+  switch?: { subgenre: string; bpm: number; key: string; feel: string };
   preset: string;
   label: string;
   start_bar: number;
@@ -143,13 +149,15 @@ export type Take = {
   duration_s: number | null;
   caption: string;
   key: string;
+  engine: string | null;
   bpm: number | null;
-  analysis: { notes?: string[]; key_check?: KeyCheck; sample?: { practice_only: boolean; file: string; bars_per_loop: number; song_bpm: number; key: string; warnings: string[] } } | null;
+  analysis: { notes?: string[]; draft_notes?: string[]; key_check?: KeyCheck; key_check_b?: KeyCheck; sample?: { practice_only: boolean; file: string; bars_per_loop: number; song_bpm: number; key: string; warnings: string[] } } | null;
   kind: "sketch" | "song";
   bars: number | null;
   structure: { kind: string; bars: number }[] | null;
   grid: { locked: boolean; est_bpm: number; drift_ms: number; confidence: number; notes: string[] } | null;
-  split: { method: string; leftover_pct: number } | null;
+  split: { method: string; leftover_pct: number; vocal_fit_pct?: number; warnings?: string[] } | null;
+  tempo_map: [number, number][] | null;
   lanes: Record<string, string> | null;
   parent: string | null;
   edit: TakeEdit | null;
@@ -239,6 +247,19 @@ export type Meta = {
     stop_lengths: number[];
   };
   engine: { name: string; ready: boolean; can_start: boolean; started_by_app: boolean };
+  harmony: Record<"minor" | "major", { id: string; roman: string; dark: number; label: string }[]>;
+  minimax: { ready: boolean; model: string; why: string; can_split_vocals: boolean };
+};
+
+export type SwitchBody = {
+  bar: number;
+  subgenre?: string;
+  bpm?: number;
+  feel?: string;
+  key_root?: string;
+  key_colour?: string;
+  notes?: string;
+  takes?: number;
 };
 
 export type Preview = {

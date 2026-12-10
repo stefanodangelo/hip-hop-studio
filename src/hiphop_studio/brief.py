@@ -133,7 +133,9 @@ class Brief(BaseModel):
                 raise ValueError("pick a chord progression to lock the harmony")
             want = "minor" if self.is_minor else "major"
             if BY_ID[h.progression].mode != want:
-                raise ValueError(f"that progression is {BY_ID[h.progression].mode}: pick a {want} one")
+                raise ValueError(
+                    f"that progression is {BY_ID[h.progression].mode}: pick a {want} one"
+                )
         return self
 
     @model_validator(mode="after")

@@ -620,7 +620,10 @@ class StudioService:
             lanes_audio, sr = self._lane_audio(song_id, parent)
             n = len(lanes_audio["drums"])
             ss = bar_sample(src.start, n, parent.tempo)
-            ds, de = bar_sample(dst.start, n, parent.tempo), bar_sample(dst.end + 1, n, parent.tempo)
+            ds, de = (
+                bar_sample(dst.start, n, parent.tempo),
+                bar_sample(dst.end + 1, n, parent.tempo),
+            )
             m = de - ds  # same bar count, so the lengths differ by a sample of rounding at most
             h = max(1, int(sr * XFADE_MS / 2000))
             out = {}

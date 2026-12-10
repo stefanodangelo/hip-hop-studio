@@ -1,4 +1,4 @@
-import type { Arrangement, Asset, Brief, Meta, Preview, ProjectSummary, SampleState, Song } from "./types";
+import type { Arrangement, Asset, Brief, Meta, Preview, ProjectSummary, SampleState, Song, SwitchBody } from "./types";
 
 async function call<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(`/api${path}`, {
@@ -79,6 +79,13 @@ export const api = {
     takeId: string,
     body: { layer: string; start_bar: number; end_bar: number },
   ) => call<Song>(`/projects/${id}/takes/${takeId}/vocals/clear`, json("POST", body)),
+  moveVocals: (
+    id: string,
+    takeId: string,
+    body: { from_lane: string; to_lane: string; start_bar: number; end_bar: number },
+  ) => call<Song>(`/projects/${id}/takes/${takeId}/vocals/move`, json("POST", body)),
+  beatSwitch: (id: string, takeId: string, body: SwitchBody) =>
+    call<Song>(`/projects/${id}/takes/${takeId}/beat-switch`, json("POST", body)),
   ownLead: (
     id: string,
     takeId: string,

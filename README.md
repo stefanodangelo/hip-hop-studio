@@ -18,8 +18,12 @@ Plan and release order (R0 to R6): see the design doc, summarised in `docs/R0.md
   history and undo. [docs/R3.md](docs/R3.md)
 - **R4, vocals**: lead, ad-libs and vocalisms per section in one voice, redo any of
   them in the Studio, your own lead, 5-stem export. [docs/R4.md](docs/R4.md)
-- **R5, samples and instruments** (this branch): build a beat around a loop (upload or AI-made), match
+- **R5, samples and instruments**: build a beat around a loop (upload or AI-made), match
   its tempo and key, flip it, add an instrument on one section. [docs/R5.md](docs/R5.md)
+- **R6, drafts, beat switch, phone** (this branch): whole-song MiniMax drafts that open as editable
+  lanes, a beat switch across tempo or key joined on the bar line, an optional chord lock with a
+  Harmony Check on the Music lane, and phone access over Wi-Fi (`hhs serve --lan`).
+  [docs/R6.md](docs/R6.md)
 
 ## Quick start
 
@@ -29,7 +33,8 @@ copy .env.example .env     # then fill in the paths
 hhs doctor
 hhs spike run --backend both          # R0
 cd web && npm install && npm run build && cd ..
-hhs serve                             # R5: open http://localhost:8100
+hhs serve                             # open http://localhost:8100
+hhs serve --lan                       # also listen on your Wi-Fi: prints a link for the phone
 ```
 
 ## Layout
@@ -38,6 +43,7 @@ hhs serve                             # R5: open http://localhost:8100
 - `src/hiphop_studio/spike.py`: the R0 spike and its decisions
 - `src/hiphop_studio/queue.py`, `api.py`, `routes.py`: single-worker job queue and the backend API (`hhs serve`)
 - `src/hiphop_studio/brief.py`, `phrases.py`, `banned.py`, `prompt.py`: the Brief and how it becomes a prompt
+- `src/hiphop_studio/draft.py`, `engines/minimax_engine.py`, `beat_switch.py`, `tempomap.py`, `harmony.py`, `access.py`: R6
 - `src/hiphop_studio/projects.py`, `sketch.py`, `export.py`, `keycheck.py`: songs, takes, export, key check
 - `web/`: the browser app (React, Vite, TypeScript)
 - `workflows/comfy/`: ComfyUI API-format templates

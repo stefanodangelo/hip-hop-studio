@@ -68,6 +68,39 @@ def vocal_stem(raw: bytes, start_s: float, end_s: float, seed: int) -> bytes:
     return buf.getvalue()
 
 
+def band_stem(raw: bytes, low_hz: float, high_hz: float) -> bytes:
+    """What a good vocal extraction returns for a draft whose voices sit in one band: the part of
+    the source inside that band. The real model generates its stem; this one is cut out of the
+    source, so the split can be checked against known content."""
+    from scipy import signal
+
+    data, sr = sf.read(io.BytesIO(raw), dtype="float32", always_2d=True)
+    sos = signal.butter(4, [low_hz, high_hz], btype="band", fs=sr, output="sos")
+    out = signal.sosfiltfilt(sos, data, axis=0).astype("float32")
+    buf = io.BytesIO()
+    sf.write(buf, out, sr, format="FLAC")
+    return buf.getvalue()
+
+
+LEAD_BAND = (1800.0, 2800.0)  # lead tone at 2.0 kHz, backing tone at 2.6 kHz
+BACKING_BAND = (2400.0, 2800.0)
+
+
+def draft_audio(bars: int, bpm: float, vocals: bool, offset: float = 0.0) -> bytes:
+    """A MiniMax-like draft: a beat, plus a lead and a backing voice when `vocals` is set. Slightly
+    off the asked tempo, like real output, and written as mp3."""
+    seconds = bars * 240 / bpm
+    beat = sf.read(io.BytesIO(beat_audio(seconds, bpm)), dtype="float32", always_2d=True)[0]
+    t = np.arange(len(beat)) / SR
+    if vocals:
+        lead = 0.25 * (0.5 * (1 + np.sin(2 * np.pi * 1.37 * t))) ** 2 * np.sin(2 * np.pi * 2000 * t)
+        back = 0.2 * (0.5 * (1 + np.sin(2 * np.pi * 0.61 * t))) ** 2 * np.sin(2 * np.pi * 2600 * t)
+        beat = beat + (lead + back)[:, None].astype("float32")
+    buf = io.BytesIO()
+    sf.write(buf, np.clip(0.8 * beat, -1.0, 1.0), SR, format="MP3")
+    return buf.getvalue()
+
+
 def duration_of(raw: bytes) -> float:
     info = sf.info(io.BytesIO(raw))
     return info.duration
@@ -249,7 +282,7 @@ def make_comfy_app(fail_node: str | None = None) -> FastAPI:
 
 
 # --- ACE-Step API --------------------------------------------------------------------------------
-def make_acestep_app(fail_labels: tuple[str, ...] = ()) -> FastAPI:
+def make_acestep_app(fail_labels: tuple[str, ...] = (), band_stems: bool = False) -> FastAPI:
     app = FastAPI()
     state: dict[str, Any] = {"tasks": {}, "files": {}, "submitted": []}
     app.state.fake = state
@@ -286,6 +319,10 @@ def make_acestep_app(fail_labels: tuple[str, ...] = ()) -> FastAPI:
                     float(fields.get("repainting_end", -1)),
                     int(fields.get("seed", 0)),
                 )
+            elif task == "extract" and src_bytes and band_stems:
+                state["files"][name] = band_stem(
+                    src_bytes, *(BACKING_BAND if track == "backing_vocals" else LEAD_BAND)
+                )
             elif task in ("lego", "extract") and src_bytes:
                 state["files"][name] = vocal_stem(
                     src_bytes,
@@ -314,5 +351,38 @@ def make_acestep_app(fail_labels: tuple[str, ...] = ()) -> FastAPI:
     @app.get("/v1/audio")
     def audio(path: str) -> Response:
         return Response(state["files"][path], media_type="audio/flac")
+
+    return app
+
+
+# --- MiniMax --------------------------------------------------------------------------------------
+def make_minimax_app(
+    api_key: str = "test-key", bars: int = 32, vocals: bool = False, error_code: int = 0
+) -> FastAPI:
+    """POST /v1/music_generation as MiniMax documents it: Bearer key, JSON body, hex audio in
+    data.audio and base_resp.status_code 0 on success. `bars` is how long the draft comes out."""
+    import re
+
+    app = FastAPI()
+    state: dict[str, Any] = {"bodies": [], "auth": [], "bars": bars, "vocals": vocals}
+    app.state.fake = state
+
+    @app.post("/v1/music_generation")
+    async def music(request: Request) -> dict[str, Any]:
+        body = await request.json()
+        state["bodies"].append(body)
+        state["auth"].append(request.headers.get("authorization"))
+        if request.headers.get("authorization") != f"Bearer {api_key}":
+            return {"base_resp": {"status_code": 1004, "status_msg": "login fail"}}
+        if error_code:
+            return {"base_resp": {"status_code": error_code, "status_msg": "nope"}}
+        m = re.search(r"(\d+) BPM", body.get("prompt", ""))
+        bpm = float(m.group(1)) if m else 120.0
+        audio = draft_audio(state["bars"], bpm, state["vocals"] and not body.get("is_instrumental"))
+        return {
+            "data": {"audio": audio.hex(), "status": 2},
+            "extra_info": {"music_duration": 1},
+            "base_resp": {"status_code": 0, "status_msg": "success"},
+        }
 
     return app

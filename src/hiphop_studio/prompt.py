@@ -10,8 +10,8 @@ from dataclasses import dataclass, field
 from .arrangement import Arrangement
 from .banned import filter_text, find_banned
 from .brief import Brief
-from .jobs import bar_seconds
 from .harmony import prompt_phrase
+from .jobs import bar_seconds
 from .phrases import (
     BACKBEAT_PHRASE,
     BASS_PHRASE,
@@ -49,7 +49,9 @@ def key_for(brief: Brief) -> str:
 
 def harmony_locked(brief: Brief) -> bool:
     """A sample is the harmony in sample mode, so the lock does not apply there."""
-    return brief.harmony.lock and brief.harmony.progression is not None and brief.sample.mode == "none"
+    return (
+        brief.harmony.lock and brief.harmony.progression is not None and brief.sample.mode == "none"
+    )
 
 
 def harmony_phrase(brief: Brief) -> str:

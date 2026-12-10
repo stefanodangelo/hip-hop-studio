@@ -171,9 +171,8 @@ def test_lead_defaults_to_first_instrument():
     assert Brief(instruments=[]).lead is None
 
 
-def test_later_release_inputs_are_stored_but_refused():
+def test_every_brief_input_is_supported_from_r6():
     b = Brief(
         vocals={"layers": ["lead"], "voice": "raspy"}, sample={"mode": "generate"}, engine="minimax"
     )
-    assert len(unsupported(b)) == 1
-    assert unsupported(Brief()) == []
+    assert unsupported(b) == [] and unsupported(Brief()) == []

@@ -2,6 +2,7 @@ from .acestep_engine import AceStepEngine
 from .base import Engine, EngineError, RunOutput, UnsupportedJob
 from .comfy_client import ComfyClient, ComfyError, ComfyValidationError
 from .comfy_engine import ComfyEngine
+from .minimax_engine import MiniMaxEngine
 from .process import ManagedProcess, acestep_process, comfy_process
 from .templates import LintIssue, TemplateError, bind, lint, load_template, placeholders
 
@@ -15,6 +16,7 @@ __all__ = [
     "EngineError",
     "LintIssue",
     "ManagedProcess",
+    "MiniMaxEngine",
     "RunOutput",
     "TemplateError",
     "UnsupportedJob",

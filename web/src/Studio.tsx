@@ -2,7 +2,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "./api";
 import { makeEvent } from "./Arrangement";
 import { Field, Seg } from "./controls";
-import type { AnyLane, ArrEvent, Arrangement as Arr, Asset, Meta, Take, VocalLane } from "./types";
+import { barStartS } from "./tempo";
+import type { AnyLane, ArrEvent, Arrangement as Arr, Asset, Meta, SwitchBody, Take, VocalLane } from "./types";
 
 const laneName = (id: string, meta: Meta) =>
   meta.vocals.layers.find((l) => l.id === id)?.label ??
@@ -165,6 +166,11 @@ export default function Studio(p: Props) {
   const [leadFile, setLeadFile] = useState("");
   const [leadBar, setLeadBar] = useState(1);
   const [leadDb, setLeadDb] = useState(0);
+  const [sw, setSw] = useState<{ bar: number; subgenre: string; bpm: string; key_root: string; key_colour: string; notes: string }>({
+    bar: 1, subgenre: "", bpm: "", key_root: "", key_colour: "", notes: "",
+  });
+  const [moveFrom, setMoveFrom] = useState<VocalLane>("adlibs");
+  const [moveTo, setMoveTo] = useState<VocalLane>("vocalisms");
   const fileRef = useRef<HTMLInputElement>(null);
 
   // the version being edited stays put: new edits finishing must not become the default
@@ -238,10 +244,9 @@ export default function Studio(p: Props) {
       : region.start === region.end
         ? `bar ${region.start}`
         : `bars ${region.start}–${region.end}`;
-  const barS = 240 / p.bpm;
   const shown = typeof region === "string" ? { start, end } : region;
-  const fromS = Math.max(0, (shown.start - 1 - studio.context_bars) * barS);
-  const toS = Math.min(total * barS, (shown.end + studio.context_bars) * barS);
+  const fromS = barStartS(base?.tempo_map, p.bpm, Math.max(1, shown.start - studio.context_bars));
+  const toS = barStartS(base?.tempo_map, p.bpm, Math.min(total, shown.end + studio.context_bars) + 1);
 
   const toggleLane = (l: AnyLane) =>
     setLanes((cur) => (cur.includes(l) ? (cur.length > 1 ? cur.filter((x) => x !== l) : cur) : [...cur, l]));
@@ -327,6 +332,35 @@ export default function Studio(p: Props) {
       p.onError(e);
     }
   };
+  const doSwitch = async () => {
+    setNote(null);
+    try {
+      const body: SwitchBody = { bar: sw.bar, takes: Math.min(count, 2), notes: sw.notes };
+      if (sw.subgenre) body.subgenre = sw.subgenre;
+      if (sw.bpm) body.bpm = Number(sw.bpm);
+      if (sw.key_root) body.key_root = sw.key_root;
+      if (sw.key_colour) body.key_colour = sw.key_colour;
+      const s = await api.beatSwitch(p.songId, base.id, body);
+      p.onSong(s.takes);
+      setCompareId(null);
+      setNote(`Making the new beat from bar ${sw.bar}. Bars before it stay exactly as they are.`);
+    } catch (e) {
+      p.onError(e);
+    }
+  };
+  const doMove = async () => {
+    if (typeof region === "string") return;
+    setNote(null);
+    try {
+      const s = await api.moveVocals(p.songId, base.id, { from_lane: moveFrom, to_lane: moveTo, start_bar: region.start, end_bar: region.end });
+      p.onSong(s.takes);
+      setNote(`Moved ${laneName(moveFrom, meta)} to ${laneName(moveTo, meta)} in ${regionText} as a new take.`);
+    } catch (e) {
+      p.onError(e);
+    }
+  };
+  const hasVocalLanes = (["lead", "adlibs", "vocalisms"] as VocalLane[]).some((l) => base.lanes?.[l]);
+  const switches = base.tempo_map && base.tempo_map.length > 1 ? base.tempo_map.slice(1).map(([bar]) => bar) : [];
   const parent = base.parent ? byId.get(base.parent) : undefined;
   const inSel = (bar: number) => bar >= shown.start && bar <= shown.end;
 
@@ -574,6 +608,87 @@ export default function Studio(p: Props) {
       </section>
 
       <section className="panel">
+        <h3>Beat switch</h3>
+        <p className="muted small">
+          A new beat from one bar on: another subgenre, key or tempo. It is a second generation joined on the bar line, so
+          the bars before it stay exactly as they are. Vocals, sample and instruments after the switch are made again.
+          {switches.length > 0 && ` This version already switches at bar ${switches.join(", ")}.`}
+        </p>
+        <div className="row">
+          <Field label="From bar">
+            <input type="number" aria-label="Switch from bar" min={2} max={total} value={sw.bar} onChange={(e) => setSw({ ...sw, bar: Math.max(2, Math.min(total, Number(e.target.value) || 2)) })} />
+          </Field>
+          <Field label="Subgenre">
+            <select aria-label="Switch subgenre" value={sw.subgenre} onChange={(e) => {
+              const id = e.target.value;
+              const preset = id ? meta.presets[id] : null;
+              setSw({ ...sw, subgenre: id, bpm: preset ? String(preset.bpm) : "", key_root: "", key_colour: "" });
+            }}>
+              <option value="">Same</option>
+              {meta.subgenres.map((g) => (
+                <option key={g.id} value={g.id}>{g.label}</option>
+              ))}
+            </select>
+          </Field>
+          <Field label="BPM" hint="blank: unchanged">
+            <input type="number" aria-label="Switch BPM" min={60} max={200} value={sw.bpm} onChange={(e) => setSw({ ...sw, bpm: e.target.value })} />
+          </Field>
+        </div>
+        <div className="row">
+          <Field label="Key">
+            <select aria-label="Switch key" value={sw.key_root} onChange={(e) => setSw({ ...sw, key_root: e.target.value })}>
+              <option value="">Same</option>
+              {meta.key_roots.map((r) => (
+                <option key={r} value={r}>{r}</option>
+              ))}
+            </select>
+          </Field>
+          <Field label="Mood">
+            <select aria-label="Switch mood" value={sw.key_colour} onChange={(e) => setSw({ ...sw, key_colour: e.target.value })}>
+              <option value="">Same</option>
+              {meta.options.key_colour.map((k) => (
+                <option key={k.id} value={k.id}>{k.label}</option>
+              ))}
+            </select>
+          </Field>
+        </div>
+        <Field label="Extra words for the new beat" hint="optional">
+          <input type="text" aria-label="Switch notes" maxLength={300} value={sw.notes} onChange={(e) => setSw({ ...sw, notes: e.target.value })} />
+        </Field>
+        <button type="button" disabled={p.busy || (!sw.subgenre && !sw.bpm && !sw.key_root && !sw.key_colour)} onClick={() => void doSwitch()}>
+          Switch the beat at bar {sw.bar}
+        </button>
+      </section>
+
+      {hasVocalLanes && (
+        <section className="panel">
+          <h3>Move vocals between lanes</h3>
+          <p className="muted small">
+            Moves what is in the selected bars ({regionText}) from one vocal lane to another, no AI. Use it to put backing from a draft on Vocalisms.
+          </p>
+          <div className="row">
+            <Field label="From">
+              <select aria-label="Move from lane" value={moveFrom} onChange={(e) => setMoveFrom(e.target.value as VocalLane)}>
+                {(["lead", "adlibs", "vocalisms"] as VocalLane[]).filter((l) => base.lanes?.[l]).map((l) => (
+                  <option key={l} value={l}>{laneName(l, meta)}</option>
+                ))}
+              </select>
+            </Field>
+            <Field label="To">
+              <select aria-label="Move to lane" value={moveTo} onChange={(e) => setMoveTo(e.target.value as VocalLane)}>
+                {(["lead", "adlibs", "vocalisms"] as VocalLane[]).map((l) => (
+                  <option key={l} value={l}>{laneName(l, meta)}</option>
+                ))}
+              </select>
+            </Field>
+          </div>
+          <button type="button" disabled={p.busy || moveFrom === moveTo || typeof region === "string"} onClick={() => void doMove()}>
+            Move {regionText}
+          </button>
+        </section>
+      )}
+
+      <section className="panel">
         <h3>Versions of {label(base)}</h3>
         {candidates.length === 0 && <p className="muted">Nothing yet. Pick a preset and press the button.</p>}
         {compare && (
@@ -589,7 +704,7 @@ export default function Studio(p: Props) {
               {t.status === "queued" && <span className="badge">Waiting</span>}
               {t.status === "running" && (
                 <span className="badge running">
-                  {t.edit?.kind === "vocal" ? `Singing… ${t.edit.steps_done ?? 0}/${t.edit.steps_total ?? "?"}` : "Repainting…"}
+                  {t.edit?.kind === "vocal" ? `Singing… ${t.edit.steps_done ?? 0}/${t.edit.steps_total ?? "?"}` : t.edit?.kind === "beat_switch" ? "Making the new beat…" : "Repainting…"}
                 </span>
               )}
               {t.status === "processing" && <span className="badge running">Splicing…</span>}

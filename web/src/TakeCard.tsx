@@ -15,7 +15,10 @@ type Props = {
 
 export default function TakeCard({ songId, take, version, stale, onTime, formats, onRate, onDelete }: Props) {
   const check = take.analysis?.key_check;
-  const notes = take.analysis?.notes ?? [];
+  const checkB = take.analysis?.key_check_b;
+  const notes = [...(take.analysis?.notes ?? []), ...(take.analysis?.draft_notes ?? [])];
+  const splitWarnings = take.split?.warnings ?? [];
+  const switches = take.tempo_map && take.tempo_map.length > 1 ? take.tempo_map.slice(1) : [];
   const busy = take.status === "queued" || take.status === "running" || take.status === "processing";
   const song = take.kind === "song";
 
@@ -78,10 +81,33 @@ export default function TakeCard({ songId, take, version, stale, onTime, formats
               music underneath follows the old layout.
             </p>
           )}
+          {switches.length > 0 && (
+            <p className="muted small">
+              Tempo changes: {take.tempo_map?.map(([bar, bpm]) => `bar ${bar}: ${Math.round(bpm)} BPM`).join(", ")}.
+            </p>
+          )}
+          {take.engine === "minimax-api" && take.split && (
+            <p className="muted small">
+              MiniMax draft, split into lanes ({take.split.method}). Lanes add up to the draft within {take.split.leftover_pct}%
+              {take.split.vocal_fit_pct !== undefined ? `, vocal match ${Math.round(take.split.vocal_fit_pct)}%` : ""}.
+            </p>
+          )}
+          {splitWarnings.map((w) => (
+            <p key={w} className="check drift">
+              ⚠ {w}
+            </p>
+          ))}
           {check && (
             <p className={`check ${check.verdict}`}>
-              {check.verdict === "drift" ? "⚠ " : "✓ "}
+              {check.verdict === "ok" ? "✓ " : "⚠ "}
+              {take.edit?.kind === "beat_switch" ? "First beat: " : ""}
               {check.message}
+            </p>
+          )}
+          {checkB && (
+            <p className={`check ${checkB.verdict}`}>
+              {checkB.verdict === "ok" ? "✓ " : "⚠ "}
+              New beat: {checkB.message}
             </p>
           )}
           {notes.map((n) => (

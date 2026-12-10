@@ -29,7 +29,7 @@ export function Seg<T extends string | number>({
   disabled,
 }: {
   value: T;
-  options: { id: T; label: string }[];
+  options: { id: T; label: string; disabled?: boolean; title?: string }[];
   onChange: (v: T) => void;
   disabled?: boolean;
 }) {
@@ -42,7 +42,8 @@ export function Seg<T extends string | number>({
           role="radio"
           aria-checked={o.id === value}
           className={o.id === value ? "on" : ""}
-          disabled={disabled}
+          disabled={disabled || o.disabled}
+          title={o.title}
           onClick={() => onChange(o.id)}
         >
           {o.label}

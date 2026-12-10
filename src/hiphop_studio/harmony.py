@@ -85,8 +85,7 @@ def options() -> dict[str, list[dict[str, object]]]:
     """What the Brief screen lists, for each mode, darkest first."""
     return {
         mode: [
-            {"id": p.id, "roman": p.roman, "dark": p.dark, "label": p.label}
-            for p in ranked(mode)
+            {"id": p.id, "roman": p.roman, "dark": p.dark, "label": p.label} for p in ranked(mode)
         ]
         for mode in ("minor", "major")
     }

@@ -15,8 +15,9 @@ from pydantic import BaseModel, Field
 
 from .access import token_guard
 from .config import REPO_ROOT, Settings
+from .draft import DraftService
 from .engine_manager import EngineManager
-from .engines import AceStepEngine, ComfyClient, ComfyEngine, Engine
+from .engines import AceStepEngine, ComfyClient, ComfyEngine, Engine, MiniMaxEngine
 from .engines.process import ManagedProcess, acestep_process, comfy_process
 from .jobs import JobSpec, JobType
 from .metrics import gpu_info, read_vram_used_mib
@@ -78,6 +79,7 @@ def create_app(
         engines = {
             "comfyui": ComfyEngine(ComfyClient(settings.comfy_url), settings),
             "acestep-api": AceStepEngine(settings),
+            "minimax-api": MiniMaxEngine(settings),
         }
     if processes is None:
         processes = {}
@@ -117,6 +119,7 @@ def create_app(
     studio = StudioService(service, renderer)
     vocals = VocalService(studio, settings)
     samples = SampleService(service, renderer, settings)
+    DraftService(service, settings)
     app.include_router(
         build_router(store, service, manager, backend, studio, renderer, vocals, settings, samples)
     )

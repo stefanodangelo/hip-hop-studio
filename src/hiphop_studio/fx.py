@@ -11,6 +11,7 @@ import numpy as np
 from scipy import signal
 
 from .arrangement import BEATS_PER_BAR, Event, is_music_like
+from .tempomap import TempoMap
 
 RAMP_MS = 1.5  # click-free edges around mutes, kept inside the muted span's neighbourhood
 LOW_HZ = 200.0  # what "808 only" and "keep 808" leave
@@ -24,9 +25,12 @@ class Timeline:
     total_samples: int
     bars: int
     sr: int
+    tempo: TempoMap | None = None  # set when the song changes tempo (a beat switch)
 
     def beat(self, absolute_beat: int) -> int:
         """Sample position of an absolute, zero-based beat."""
+        if self.tempo is not None and self.tempo.uniform_bpm is None:
+            return self.tempo.sample(self.tempo.beat_s(absolute_beat), self.total_samples)
         return int(round(absolute_beat * self.total_samples / (self.bars * BEATS_PER_BAR)))
 
     def bar_start(self, bar: int) -> int:

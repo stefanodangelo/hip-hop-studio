@@ -19,6 +19,7 @@ import soundfile as sf
 
 from .arrangement import Event, lane_label, order_lanes
 from .fx import Timeline, apply_events
+from .tempomap import TempoMap
 
 TARGET_LUFS = -14.0
 PEAK_CEILING_DB = -1.0
@@ -52,9 +53,10 @@ def render(
     assets: dict[str, np.ndarray] | None = None,
     normalise: bool = True,
     levels: dict[str, float] | None = None,
+    tempo: TempoMap | None = None,
 ) -> Rendered:
     total = len(lanes["drums"])
-    tl = Timeline(total, bars, sr)
+    tl = Timeline(total, bars, sr, tempo)
     processed = apply_events(lanes, events, tl, assets)
     for lane, db in (levels or {}).items():  # the mixer: a level per lane, vocals most of all
         if lane in processed and db:
@@ -84,8 +86,10 @@ def render_key(
     normalise: bool,
     lane_files: list[Path],
     levels: dict[str, float] | None = None,
+    tempo: list[list[float]] | None = None,
 ) -> str:
     payload = {
+        "tempo": tempo,
         "levels": sorted((levels or {}).items()),
         "events": sorted((e.model_dump() for e in events), key=lambda d: d["id"]),
         "bars": bars,

@@ -184,6 +184,7 @@ class SongRenderer:
             sr,
             self._load_assets(song, sr),
             levels=song.arrangement.levels,
+            tempo=take.tempo,
         )
         return rendered, sr
 
@@ -198,7 +199,12 @@ class SongRenderer:
             if e.type == "producer_tag" and e.asset
         ]
         key = render_key(
-            events, take.bars or 0, True, [*paths.values(), *asset_files], song.arrangement.levels
+            events,
+            take.bars or 0,
+            True,
+            [*paths.values(), *asset_files],
+            song.arrangement.levels,
+            take.tempo_map,
         )
         out_dir = self.store.renders_dir(song.id)
         out = out_dir / f"{take.id}-{key}.flac"

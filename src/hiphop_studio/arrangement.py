@@ -117,7 +117,9 @@ EVENT_INFO: dict[str, dict] = {
         "label": "Beat switch",
         "lanes": ["drums", "music"],
         "release": "R6",
-        "help": "New subgenre, key or tempo from this bar.",
+        "where": "studio",
+        "help": "A new generation, so it lives in the Studio: open Beat switch, pick the bar and "
+        "the new subgenre, key or tempo.",
     },
 }
 SUPPORTED_EVENTS = {k for k, v in EVENT_INFO.items() if v["release"] == "R2"}

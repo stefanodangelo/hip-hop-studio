@@ -25,6 +25,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from .arrangement import Arrangement, default_arrangement
 from .brief import Brief
 from .features import RELEASE
+from .tempomap import TempoMap
 
 FORMAT_VERSION = 1
 ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}$")
@@ -71,8 +72,15 @@ class Take(BaseModel):
     lanes: dict[str, str] | None = None  # song takes: lane name to file, relative to the project
     parent: str | None = None  # studio edits: the take this one was made from
     edit: dict[str, Any] | None = None  # studio edits: what was changed and how it went
+    tempo_map: list[list[float]] | None = None  # song takes with a beat switch: [first bar, bpm]
     rating: Rating | None = None
     created_at: str = Field(default_factory=now)
+
+    @property
+    def tempo(self) -> TempoMap:
+        """Where the bars fall in time. One tempo unless a beat switch changed it."""
+        assert self.bars and self.bpm
+        return TempoMap.from_list(self.tempo_map, self.bpm, self.bars)
 
 
 class Song(BaseModel):

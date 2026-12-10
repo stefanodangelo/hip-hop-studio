@@ -1,0 +1,73 @@
+# What is not covered yet
+
+Everything R0 to R3 does that was not proven on real hardware, was approximated, or was left out
+on purpose. Read this before trusting a result. Last updated after R3.
+
+## A. Never run on the real thing
+
+All engine tests use fakes (a fake ACE-Step API and a fake ComfyUI). No job has ever run on the
+4070 Ti. These are the open questions, most important first.
+
+| # | Open question | Why it matters | How to close it |
+| --- | --- | --- | --- |
+| A1 | The R0 spike has not run: no timings, no VRAM numbers, engine choice (ACE-Step API or ComfyUI) not made | Every later release assumes ACE-Step's API | `hhs doctor`, then `hhs spike run --backend acestep`; send `data/spike/<time>/report.md` |
+| A2 | ACE-Step field names for lego and extract (`HHS_ACESTEP_TRACK_FIELD`), complete (`HHS_ACESTEP_COMPLETE_FIELD`) and repaint (`repainting_start`, `repainting_end`) are inferred, not read from its docs | Vocals (R4), samples (R5) and Studio edits fail or do nothing if wrong | The spike report lists the fields it sent and the error if one failed |
+| A3 | ComfyUI: only `generate.json` ships and its input names are inferred from the official template | ComfyUI cannot do repaint, lego, extract, complete or separation until templates exist | `hhs comfy inspect`, send `data/comfy_nodes.json`, or export your workflow in API format |
+| A4 | Whether ACE-Step follows BPM, key and section tags well enough | Section boundaries and the "Mario" or music-box drift were designed around guesses | Make 10 trap takes and listen; the key check flags drift |
+| A5 | Grid lock on real output: how far real tempo wanders inside a take | Lock fixes a steady offset or tempo error, not a wandering tempo. It reports drift and warns | Make a song take and read "drift" on the take; over about 30 ms it warns |
+| A6 | Repaint on real audio: does it leave the context bars alone, and does a lane edit pull in other instruments? | The splice assumes the context bars come back unchanged. It checks and corrects timing and level, not content | Run `hhs spike run --only repaint` and listen to a Studio edit with A/B |
+| A7 | Speed on real songs: the lane split took about 8 s per minute of audio on the build machine's CPU; render and splice times on a 3-minute song are unmeasured | Long songs may feel slow after each take | Time one 64-bar take |
+| A8 | Windows specifics: starting and stopping ComfyUI and ACE-Step, paths with spaces, and whether `ffmpeg` is on PATH | Without ffmpeg grid lock changes tempo by resampling, which moves pitch slightly, and MP3 export is refused | `hhs doctor` should show ffmpeg; install it if not |
+
+## B. Approximations in what exists
+
+- **Lane split is DSP, not a trained model.** Drums + 808 and Music come from harmonic/percussive
+  separation plus a low-end split (R2). Expect hats in Music and bass harmonics in either. The
+  RoFormer route through ComfyUI (`separate.json`) is not shipped.
+- **Section boundaries are approximate.** The AI is given section tags and can land a few beats off.
+  Events and edits use the bar grid, so they are exact.
+- **One lane is changed by repainting the whole mix** and keeping one lane of the result (R3), so a
+  lane edit costs the same as a full edit and inherits the cruder lane split.
+- **Studio context is 1 bar each side** (the plan's number). More may keep the key steadier; it is
+  one constant (`CONTEXT_BARS`) to try.
+- **Timing and level checks are heuristics.** Up to 50 ms of timing error and about 6 dB of level
+  are corrected. Beyond that the splice is used as is and the take shows what it measured.
+- **Loudness normalisation is gain only** (-14 LUFS, -1 dB peak ceiling). A very peaky song stays
+  quieter than -14 because there is no limiter.
+- **Sketch takes (R1) are always 16 bars.** The loop length reaches the model only as words.
+- **The key check is advisory** and can be wrong on sparse or bass-only audio.
+- **The A/B player uses two audio elements.** Switching keeps the position, but sync is only as
+  tight as the browser allows. There is no waveform.
+- **Edit takes keep their own lane files, mix and render.** Many versions use disk. Deleting a take
+  moves its children up to its parent.
+- **No redo.** Undo is picking the parent; every version stays, so nothing is lost.
+
+## C. Left out on purpose, with the release that adds it
+
+| Item | Where it goes |
+| --- | --- |
+| Vocals: lead, ad-libs, vocalisms, voice per song, per-section vocal plan, own-lead upload | R4 |
+| Base model download and use (extract, lego, complete are base-only) | R4 |
+| "New melody, same chords" (lego) in the Studio | R4, needs the base model |
+| Sample mode, sample screen, Sample lane, "Add instrument here", instrument lanes, practice-only flag | R5 |
+| Beat switch as an Arrangement event (new tempo or key mid-song) | R6 |
+| MiniMax whole-song drafts and their split into lanes | R6 |
+| Harmony lock, Harmony Check rework, LAN access from a phone | R6 |
+| Cover (same notes, new sound) in the Studio | Not scheduled. "Describe it" repaints only |
+| 5-stem export | R4, with the vocal lanes |
+
+## D. Testing gaps
+
+- No test has touched a GPU or a real model. 195 automated tests use fakes and synthetic audio.
+- The browser smoke runs (real Chromium against the fake engines) were run by hand. They are now kept
+  in `scripts/ui/` and are not part of `pytest`. The R1 smoke script was not kept in sync with the
+  new tabs.
+- Nothing was tested on Windows or on a phone. The layout was checked in a narrow desktop window.
+- Audio quality was never judged by ear. Tests check that audio is where it should be, not that it
+  sounds good.
+
+## E. What to do first
+
+1. A1 and A2: run the spike and send `report.md`. Everything else depends on it.
+2. A4 to A6: make one song take, edit eight bars, and tell me what you hear.
+3. A8: confirm `ffmpeg` is on PATH.

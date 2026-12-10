@@ -23,6 +23,8 @@ from .projects import ProjectStore
 from .queue import JobQueue
 from .routes import build_router
 from .sketch import SketchService
+from .songrender import SongRenderer
+from .studio import StudioService
 
 
 class JobRequest(BaseModel):
@@ -104,8 +106,11 @@ def create_app(
     manager = EngineManager(settings, processes)
     backend = settings.engine if settings.engine in engines else next(iter(engines))
     service = SketchService(store, jobs, manager, backend)
-    app.include_router(build_router(store, service, manager, backend))
+    renderer = SongRenderer(store)
+    studio = StudioService(service, renderer)
+    app.include_router(build_router(store, service, manager, backend, studio, renderer))
     app.state.store, app.state.service, app.state.manager = store, service, manager
+    app.state.studio = studio
     app.state.jobs = jobs
 
     @app.get("/health")

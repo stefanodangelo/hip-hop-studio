@@ -78,7 +78,7 @@ def test_arrangement_is_validated_and_saved(client):
         "past the end" in client.put(f"/api/projects/{sid}/arrangement", json=late).json()["detail"]
     )
     later = short_arrangement([{"type": "hat_roll", "bar": 4}])
-    assert "R3" in client.put(f"/api/projects/{sid}/arrangement", json=later).json()["detail"]
+    assert "Studio" in client.put(f"/api/projects/{sid}/arrangement", json=later).json()["detail"]
     switch = short_arrangement([{"type": "beat_switch", "bar": 4}])
     assert "R6" in client.put(f"/api/projects/{sid}/arrangement", json=switch).json()["detail"]
     bad = short_arrangement([{"type": "beat_stop", "bar": 4, "length_beats": 3}])

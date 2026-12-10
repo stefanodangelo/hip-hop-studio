@@ -26,6 +26,11 @@ export default function TakeCard({ songId, take, version, stale, onTime, formats
         <span className="muted">seed {take.seed}</span>
         {take.status === "queued" && <span className="badge">Waiting</span>}
         {take.status === "running" && <span className="badge running">Making it…</span>}
+        {take.edit && (
+          <span className="badge">
+            {take.edit.label}, {take.edit.start_bar === take.edit.end_bar ? `bar ${take.edit.start_bar}` : `bars ${take.edit.start_bar}–${take.edit.end_bar}`}
+          </span>
+        )}
         {take.status === "processing" && <span className="badge running">Locking to the grid…</span>}
         {take.status === "failed" && <span className="badge bad">Failed</span>}
         {take.rating === "keep" && <span className="badge keep">Kept</span>}

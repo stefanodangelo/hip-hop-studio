@@ -159,3 +159,12 @@ button.link.danger:hover { color: var(--bad); }
 .evpanel p { margin: 0; }
 .check-row { display: flex; align-items: center; gap: 0.4rem; }
 @media (max-width: 760px) { .sections li { flex-wrap: wrap; } }
+
+/* R3: studio */
+.studio { display: grid; gap: 0.9rem; max-width: 70rem; margin-bottom: 1rem; }
+.g-sec { cursor: pointer; border: 0; text-align: left; color: var(--text); font: inherit; font-size: 0.7rem; }
+.g-cell.sel { background: #f0a93b22; }
+.g-cell.target { background: #f0a93b66; }
+.ab { display: flex; gap: 0.8rem; align-items: center; flex-wrap: wrap; margin-bottom: 0.8rem; padding: 0.6rem; border: 1px solid var(--line); border-radius: 10px; background: var(--panel2); }
+.history .now { color: var(--text); font-weight: 650; text-decoration: none; }
+.check.ok { color: var(--ok); }

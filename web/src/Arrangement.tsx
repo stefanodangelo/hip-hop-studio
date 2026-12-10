@@ -9,7 +9,7 @@ const newId = () => Math.random().toString(16).slice(2, 10).padEnd(8, "0");
 
 const LENGTH_LABEL: Record<number, string> = { 2: "½ bar", 4: "1 bar", 8: "2 bars" };
 
-function makeEvent(type: EventType, bar: number, asset: string | null): ArrEvent {
+export function makeEvent(type: EventType, bar: number, asset: string | null): ArrEvent {
   const base: ArrEvent = {
     id: newId(),
     type,

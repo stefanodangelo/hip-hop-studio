@@ -70,7 +70,8 @@ EVENT_INFO: dict[str, dict] = {
         "label": "Hat roll",
         "lanes": ["drums"],
         "release": "R3",
-        "help": "AI repaint of the last bar's hats.",
+        "where": "studio",
+        "help": "An AI edit, so it lives in the Studio: select the bars and use Add hi-hat rolls.",
     },
     "beat_switch": {
         "label": "Beat switch",

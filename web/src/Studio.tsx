@@ -1,0 +1,502 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import { api } from "./api";
+import { makeEvent } from "./Arrangement";
+import { Field, Seg } from "./controls";
+import type { ArrEvent, Arrangement as Arr, Lane, Meta, Take } from "./types";
+
+const BAR_W = 30;
+
+type Preset = Meta["studio"]["presets"][number];
+
+/** The same rules as the backend, so the screen can say which bars a preset will change. */
+export function resolveRegion(
+  preset: Preset,
+  start: number,
+  end: number,
+  arrangement: Arr,
+  total: number,
+  maxBars: number,
+): { start: number; end: number } | string {
+  let r = { start, end };
+  if (preset.region === "last_bar") r = { start: end, end };
+  else if (preset.region === "bar_before") {
+    if (start <= 1) return "There is no bar before bar 1 to put a fill in.";
+    r = { start: start - 1, end: start - 1 };
+  } else if (preset.region === "to_section_end") {
+    let b = 1;
+    let last = end;
+    for (const s of arrangement.sections) {
+      if (start >= b && start < b + s.bars) last = b + s.bars - 1;
+      b += s.bars;
+    }
+    r = { start, end: Math.min(last, start + maxBars - 1) };
+  }
+  if (r.end > total) return `The song has ${total} bars.`;
+  if (r.end - r.start + 1 > maxBars) return `Edit at most ${maxBars} bars at a time.`;
+  return r;
+}
+
+const label = (t: Take) =>
+  t.edit ? `Take ${t.number} · ${t.edit.label}, bars ${t.edit.start_bar}–${t.edit.end_bar}` : `Take ${t.number} · original`;
+
+type PlayerProps = {
+  songId: string;
+  version: string;
+  a: Take;
+  b: Take;
+  fromS: number;
+  toS: number;
+};
+
+/** Plays the selected bars of two versions in a loop and switches between them in place. */
+function AbPlayer({ songId, version, a, b, fromS, toS }: PlayerProps) {
+  const refA = useRef<HTMLAudioElement>(null);
+  const refB = useRef<HTMLAudioElement>(null);
+  const [side, setSide] = useState<"A" | "B">("B");
+  const [playing, setPlaying] = useState(false);
+  const [loop, setLoop] = useState(true);
+  const cur = () => (side === "A" ? refA.current : refB.current);
+
+  useEffect(() => {
+    for (const el of [refA.current, refB.current]) {
+      if (el) {
+        el.pause();
+        el.currentTime = fromS;
+      }
+    }
+    setPlaying(false);
+  }, [a.id, b.id, fromS, toS, version]);
+
+  const toggle = () => {
+    const el = cur();
+    if (!el) return;
+    if (playing) {
+      el.pause();
+      setPlaying(false);
+    } else {
+      if (el.currentTime < fromS || el.currentTime >= toS) el.currentTime = fromS;
+      void el.play();
+      setPlaying(true);
+    }
+  };
+  const swap = (next: "A" | "B") => {
+    const from = cur();
+    const to = next === "A" ? refA.current : refB.current;
+    if (!from || !to || next === side) return;
+    to.currentTime = from.currentTime;
+    from.pause();
+    if (playing) void to.play();
+    setSide(next);
+  };
+  const tick = (el: HTMLAudioElement, mine: "A" | "B") => {
+    if (mine !== side) return;
+    if (el.currentTime >= toS) {
+      if (loop) {
+        el.currentTime = fromS;
+      } else {
+        el.pause();
+        setPlaying(false);
+      }
+    }
+  };
+
+  return (
+    <div className="ab" role="group" aria-label="Compare versions">
+      <audio ref={refA} preload="auto" src={api.audioUrl(songId, a.id, version)} onTimeUpdate={(e) => tick(e.currentTarget, "A")} />
+      <audio ref={refB} preload="auto" src={api.audioUrl(songId, b.id, version)} onTimeUpdate={(e) => tick(e.currentTarget, "B")} />
+      <button type="button" className="primary" onClick={toggle}>
+        {playing ? "Pause" : "Play selection"}
+      </button>
+      <div className="seg" role="radiogroup" aria-label="Which version you hear">
+        <button type="button" role="radio" aria-checked={side === "A"} className={side === "A" ? "on" : ""} onClick={() => swap("A")}>
+          A · {a.edit ? `Take ${a.number}` : "Original"}
+        </button>
+        <button type="button" role="radio" aria-checked={side === "B"} className={side === "B" ? "on" : ""} onClick={() => swap("B")}>
+          B · Take {b.number}
+        </button>
+      </div>
+      <label className="muted small">
+        <input type="checkbox" checked={loop} onChange={(e) => setLoop(e.target.checked)} /> Loop
+      </label>
+    </div>
+  );
+}
+
+type Props = {
+  songId: string;
+  meta: Meta;
+  takes: Take[];
+  arrangement: Arr;
+  bpm: number;
+  version: string;
+  busy: boolean;
+  onSong: (takes: Take[]) => void;
+  onArrangement: (a: Arr) => void;
+  onRate: (takeId: string, r: "keep" | "discard" | null) => void;
+  onDelete: (takeId: string) => void;
+  onError: (e: unknown) => void;
+};
+
+export default function Studio(p: Props) {
+  const { meta, arrangement } = p;
+  const studio = meta.studio;
+  const total = arrangement.sections.reduce((n, s) => n + s.bars, 0);
+  const songTakes = useMemo(() => p.takes.filter((t) => t.kind === "song" && t.status === "ok" && t.lanes), [p.takes]);
+
+  const [baseId, setBaseId] = useState<string | null>(null);
+  const [start, setStart] = useState(1);
+  const [end, setEnd] = useState(Math.min(8, Math.max(total, 1)));
+  const [anchor, setAnchor] = useState<number | null>(null);
+  const [snap, setSnap] = useState<"section" | "bar">("section");
+  const [presetId, setPresetId] = useState("harder_drums");
+  const [lanes, setLanes] = useState<Lane[]>(["drums"]);
+  const [prompt, setPrompt] = useState("");
+  const [count, setCount] = useState(2);
+  const [copyFrom, setCopyFrom] = useState(1);
+  const [note, setNote] = useState<string | null>(null);
+  const [compareId, setCompareId] = useState<string | null>(null);
+
+  // the version being edited stays put: new edits finishing must not become the default
+  const original = [...songTakes].reverse().find((t) => !t.parent) ?? songTakes[songTakes.length - 1] ?? null;
+  const base = songTakes.find((t) => t.id === baseId) ?? original;
+  useEffect(() => {
+    if (!baseId && original) setBaseId(original.id);
+  }, [baseId, original]);
+  const preset = studio.presets.find((x) => x.id === presetId) ?? studio.presets[0];
+
+  useEffect(() => {
+    setLanes([...preset.lanes]);
+    setNote(null);
+  }, [preset.id]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    if (end > total && total > 0) {
+      setEnd(total);
+      setStart((s) => Math.min(s, total));
+    }
+  }, [total, end]);
+
+  const byId = useMemo(() => new Map(p.takes.map((t) => [t.id, t])), [p.takes]);
+  const history = useMemo(() => {
+    const chain: Take[] = [];
+    let t: Take | undefined = base ?? undefined;
+    while (t && chain.length < 50) {
+      chain.unshift(t);
+      t = t.parent ? byId.get(t.parent) : undefined;
+    }
+    return chain;
+  }, [base, byId]);
+  const candidates = useMemo(
+    () => p.takes.filter((t) => base && t.parent === base.id && !(t.rating === "discard")).reverse(),
+    [p.takes, base],
+  );
+  const compare = candidates.find((t) => t.id === compareId && t.status === "ok") ?? candidates.find((t) => t.status === "ok") ?? null;
+
+  const sectionAt = (bar: number) => {
+    let b = 1;
+    for (const s of arrangement.sections) {
+      if (bar < b + s.bars) return { first: b, last: b + s.bars - 1 };
+      b += s.bars;
+    }
+    return { first: 1, last: total };
+  };
+  const pick = (bar: number) => {
+    if (snap === "section") {
+      const s = sectionAt(bar);
+      setStart(s.first);
+      setEnd(s.last);
+      setAnchor(null);
+    } else if (anchor === null) {
+      setStart(bar);
+      setEnd(bar);
+      setAnchor(bar);
+    } else {
+      setStart(Math.min(anchor, bar));
+      setEnd(Math.max(anchor, bar));
+      setAnchor(null);
+    }
+  };
+
+  const region = resolveRegion(preset, start, end, arrangement, total, studio.max_region_bars);
+  const regionText =
+    typeof region === "string"
+      ? region
+      : region.start === region.end
+        ? `bar ${region.start}`
+        : `bars ${region.start}–${region.end}`;
+  const barS = 240 / p.bpm;
+  const shown = typeof region === "string" ? { start, end } : region;
+  const fromS = Math.max(0, (shown.start - 1 - studio.context_bars) * barS);
+  const toS = Math.min(total * barS, (shown.end + studio.context_bars) * barS);
+
+  const toggleLane = (l: Lane) =>
+    setLanes((cur) => (cur.includes(l) ? (cur.length > 1 ? cur.filter((x) => x !== l) : cur) : [...cur, l]));
+
+  const apply = async () => {
+    if (!base || typeof region === "string") return;
+    setNote(null);
+    try {
+      if (preset.job === "copy") {
+        const s = await api.copy(p.songId, base.id, {
+          source_start: copyFrom,
+          target_start: start,
+          bars: end - start + 1,
+          lanes,
+        });
+        p.onSong(s.takes);
+        setNote(`Copied bars ${copyFrom}–${copyFrom + end - start} to bars ${start}–${end} as a new take.`);
+      } else if (preset.job === "event") {
+        const e: ArrEvent = { ...makeEvent("only_808", start, null), length_bars: end - start + 1 };
+        p.onArrangement({ ...arrangement, events: [...arrangement.events, e] });
+        setNote("Added an 808-only event. Edit or remove it on the Arrangement tab.");
+      } else {
+        const s = await api.edit(p.songId, base.id, {
+          preset: preset.id,
+          prompt,
+          start_bar: region.start,
+          end_bar: region.end,
+          lanes,
+          count,
+        });
+        p.onSong(s.takes);
+        setCompareId(null);
+      }
+    } catch (e) {
+      p.onError(e);
+    }
+  };
+
+  if (songTakes.length === 0 || !base) {
+    return (
+      <p className="muted">
+        The Studio edits a finished song take. Make one on the Arrangement tab first.
+      </p>
+    );
+  }
+
+  const applyLabel =
+    preset.job === "copy"
+      ? "Copy now"
+      : preset.job === "event"
+        ? "Add 808-only event"
+        : `Make ${count} version${count > 1 ? "s" : ""}`;
+  const parent = base.parent ? byId.get(base.parent) : undefined;
+  const inSel = (bar: number) => bar >= shown.start && bar <= shown.end;
+
+  return (
+    <div className="studio">
+      <section className="panel">
+        <div className="row-head">
+          <h3>Version to edit</h3>
+          <select aria-label="Version to edit" value={base.id} onChange={(e) => setBaseId(e.target.value)}>
+            {songTakes.map((t) => (
+              <option key={t.id} value={t.id}>
+                {label(t)}
+              </option>
+            ))}
+          </select>
+        </div>
+        <p className="muted small history" aria-label="History">
+          {history.map((t, i) => (
+            <span key={t.id}>
+              {i > 0 && " → "}
+              <button type="button" className={`link ${t.id === base.id ? "now" : ""}`} onClick={() => setBaseId(t.id)}>
+                {t.edit ? `${t.edit.label} ${t.edit.start_bar}–${t.edit.end_bar}` : `Take ${t.number}`}
+              </button>
+            </span>
+          ))}
+          {parent && (
+            <button type="button" className="link" onClick={() => setBaseId(parent.id)}>
+              {"  "}Undo
+            </button>
+          )}
+        </p>
+      </section>
+
+      <section className="panel">
+        <div className="row-head">
+          <h3>Select bars</h3>
+          <Seg
+            value={snap}
+            options={[
+              { id: "section", label: "Whole sections" },
+              { id: "bar", label: "Bars" },
+            ]}
+            onChange={(v) => {
+              setSnap(v);
+              setAnchor(null);
+            }}
+          />
+        </div>
+        <div className="gridwrap">
+          <div className="grid" style={{ width: total * BAR_W + 86 }}>
+            <div className="g-row g-sections">
+              <span className="g-label" />
+              {(() => {
+                let b = 1;
+                return arrangement.sections.map((s) => {
+                  const first = b;
+                  b += s.bars;
+                  return (
+                    <button
+                      type="button"
+                      key={s.id}
+                      className={`g-sec k-${s.kind}`}
+                      style={{ width: s.bars * BAR_W }}
+                      onClick={() => pick(first)}
+                      aria-label={`Select ${s.kind}, bars ${first} to ${first + s.bars - 1}`}
+                    >
+                      {meta.arrangement.section_kinds.find((k) => k.id === s.kind)?.label} · {first}
+                    </button>
+                  );
+                });
+              })()}
+            </div>
+            {meta.arrangement.lanes.map((lane) => (
+              <div className="g-row g-lane" key={lane.id}>
+                <span className="g-label">{lane.label}</span>
+                <div className="g-cells" style={{ width: total * BAR_W }}>
+                  {Array.from({ length: total }, (_, i) => (
+                    <button
+                      type="button"
+                      key={i}
+                      className={`g-cell ${(i + 1) % 4 === 1 ? "phrase" : ""} ${inSel(i + 1) ? "sel" : ""} ${inSel(i + 1) && lanes.includes(lane.id) ? "target" : ""}`}
+                      style={{ width: BAR_W }}
+                      aria-label={`Studio ${lane.label}, bar ${i + 1}`}
+                      onClick={() => pick(i + 1)}
+                    />
+                  ))}
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+        <div className="row">
+          <Field label="From bar">
+            <input type="number" aria-label="From bar" min={1} max={total} value={start} onChange={(e) => { setStart(Math.max(1, Math.min(total, Number(e.target.value) || 1))); setAnchor(null); }} />
+          </Field>
+          <Field label="To bar">
+            <input type="number" aria-label="To bar" min={start} max={total} value={end} onChange={(e) => { setEnd(Math.max(start, Math.min(total, Number(e.target.value) || start))); setAnchor(null); }} />
+          </Field>
+        </div>
+        {anchor !== null && <p className="muted small">Tap the last bar of the selection.</p>}
+      </section>
+
+      <section className="panel">
+        <h3>What to change</h3>
+        <div className="chips" role="group" aria-label="Presets">
+          {studio.presets.map((x) => (
+            <button
+              key={x.id}
+              type="button"
+              aria-pressed={presetId === x.id}
+              className={presetId === x.id ? "on" : ""}
+              disabled={!x.available}
+              title={x.available ? x.help : `${x.help} ${x.label} ${x.why}.`}
+              onClick={() => setPresetId(x.id)}
+            >
+              {x.label}
+            </button>
+          ))}
+        </div>
+        <p className="muted small">{preset.help}</p>
+        <p className={`small ${typeof region === "string" ? "bad" : ""}`} aria-live="polite">
+          {typeof region === "string" ? region : `Will change ${regionText}${preset.job === "repaint" ? ` · the engine also hears ${studio.context_bars} bar of context on each side` : ""}.`}
+        </p>
+        {preset.job !== "event" && (
+          <Field label="Change" hint="what to change in the selection">
+            <div className="chips">
+              {meta.arrangement.lanes.map((l) => (
+                <button key={l.id} type="button" aria-pressed={lanes.includes(l.id)} className={lanes.includes(l.id) ? "on" : ""} onClick={() => toggleLane(l.id)}>
+                  {l.label}
+                </button>
+              ))}
+            </div>
+          </Field>
+        )}
+        {preset.job === "repaint" && (
+          <>
+            <Field label={preset.id === "free_text" ? "Describe the change" : "Add to the request"} hint={preset.id === "free_text" ? "required" : "optional"}>
+              <textarea
+                rows={2}
+                aria-label="Describe the change"
+                value={prompt}
+                placeholder={preset.id === "free_text" ? "e.g. darker 808, more space in the drums" : "e.g. more swing, less busy"}
+                onChange={(e) => setPrompt(e.target.value)}
+              />
+            </Field>
+            <Field label="Versions to make">
+              <Seg value={count} options={[1, 2, 3, 4].map((n) => ({ id: n, label: String(n) }))} onChange={setCount} />
+            </Field>
+          </>
+        )}
+        {preset.job === "copy" && (
+          <Field label="Copy from bar" hint={`${end - start + 1} bars, from where?`}>
+            <input type="number" aria-label="Copy from bar" min={1} max={total} value={copyFrom} onChange={(e) => setCopyFrom(Math.max(1, Number(e.target.value) || 1))} />
+          </Field>
+        )}
+        <button type="button" className="primary big" disabled={typeof region === "string" || p.busy} onClick={() => void apply()}>
+          {p.busy && preset.job === "repaint" ? "Making versions…" : applyLabel}
+        </button>
+        {note && <p className="check ok">{note}</p>}
+      </section>
+
+      <section className="panel">
+        <h3>Versions of {label(base)}</h3>
+        {candidates.length === 0 && <p className="muted">Nothing yet. Pick a preset and press the button.</p>}
+        {compare && (
+          <AbPlayer songId={p.songId} version={p.version} a={base} b={compare} fromS={fromS} toS={toS} />
+        )}
+        {candidates.map((t) => (
+          <article key={t.id} className={`take ${t.rating ?? ""} ${t.status}`}>
+            <header>
+              <strong>Take {t.number}</strong>
+              <span className="muted small">
+                {t.edit?.label}, {t.edit && t.edit.start_bar === t.edit.end_bar ? `bar ${t.edit.start_bar}` : `bars ${t.edit?.start_bar}–${t.edit?.end_bar}`}
+              </span>
+              {t.status === "queued" && <span className="badge">Waiting</span>}
+              {t.status === "running" && <span className="badge running">Repainting…</span>}
+              {t.status === "processing" && <span className="badge running">Splicing…</span>}
+              {t.status === "failed" && <span className="badge bad">Failed</span>}
+              {t.rating === "keep" && <span className="badge keep">Kept</span>}
+            </header>
+            {t.status === "failed" && <p className="error">{t.error}</p>}
+            {(t.status === "queued" || t.status === "running" || t.status === "processing") && <div className="bar" aria-hidden />}
+            {t.status === "ok" && (
+              <>
+                {t.edit?.prompt && <p className="muted small">{t.edit.prompt}</p>}
+                {t.edit && t.edit.kind === "repaint" && (t.edit.timing_match ?? 0) > 0 && (
+                  <p className="muted small">
+                    Matched level {t.edit.gain_db ?? 0} dB
+                    {t.edit.shift_ms ? `, timing moved ${t.edit.shift_ms} ms` : ", timing already on the grid"}.
+                  </p>
+                )}
+                {t.edit?.length_note && <p className="check drift">⚠ {t.edit.length_note}</p>}
+                {t.edit && t.edit.removed.length > 0 && <p className="check drift">Removed from your description: {t.edit.removed.join(", ")}</p>}
+                <div className="actions">
+                  <button type="button" className={compare?.id === t.id ? "on" : ""} onClick={() => setCompareId(t.id)}>
+                    Compare
+                  </button>
+                  <button type="button" className={t.rating === "keep" ? "on" : ""} onClick={() => p.onRate(t.id, t.rating === "keep" ? null : "keep")}>
+                    {t.rating === "keep" ? "Kept ✓" : "Keep"}
+                  </button>
+                  <button type="button" onClick={() => p.onRate(t.id, "discard")}>
+                    Discard
+                  </button>
+                  <button type="button" onClick={() => setBaseId(t.id)}>
+                    Edit this one
+                  </button>
+                </div>
+              </>
+            )}
+            {t.status !== "queued" && t.status !== "running" && t.status !== "processing" && (
+              <button type="button" className="link danger" onClick={() => p.onDelete(t.id)}>
+                Delete take
+              </button>
+            )}
+          </article>
+        ))}
+      </section>
+    </div>
+  );
+}

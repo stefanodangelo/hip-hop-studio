@@ -224,6 +224,9 @@ class SketchService:
             if t.file:
                 removed.append(t.file)
             removed.extend((t.lanes or {}).values())
+            for child in s.takes:  # edits made from this take now hang off its parent
+                if child.parent == take_id:
+                    child.parent = t.parent
             s.takes = [x for x in s.takes if x.id != take_id]
 
         song = self.store.update(song_id, change)

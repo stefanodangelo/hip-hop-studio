@@ -116,7 +116,12 @@ class SongRenderer:
 
     # -- rendering ---------------------------------------------------------------------------------
     def _check(self, take: Take) -> dict[str, Path]:
-        if take.kind != "song" or take.status != "ok" or not take.lanes or not take.bars:
+        if (
+            take.kind != "song"
+            or take.status not in ("ok", "processing")
+            or not take.lanes
+            or not take.bars
+        ):
             raise ProjectError("this take has no lanes to render")
         return {k: Path(v) for k, v in take.lanes.items()}
 

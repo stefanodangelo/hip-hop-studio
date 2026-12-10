@@ -69,6 +69,8 @@ class Take(BaseModel):
     grid: dict[str, Any] | None = None  # song takes: what grid lock found and did
     split: dict[str, Any] | None = None  # song takes: how the lanes were made, and the leftover
     lanes: dict[str, str] | None = None  # song takes: lane name to file, relative to the project
+    parent: str | None = None  # studio edits: the take this one was made from
+    edit: dict[str, Any] | None = None  # studio edits: what was changed and how it went
     rating: Rating | None = None
     created_at: str = Field(default_factory=now)
 

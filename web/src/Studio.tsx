@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "./api";
 import { makeEvent } from "./Arrangement";
 import { Field, Seg } from "./controls";
-import type { ArrEvent, Arrangement as Arr, Lane, Meta, Take } from "./types";
+import type { AnyLane, ArrEvent, Arrangement as Arr, Asset, Meta, Take, VocalLane } from "./types";
 
 const BAR_W = 30;
 
@@ -130,6 +130,8 @@ type Props = {
   bpm: number;
   version: string;
   busy: boolean;
+  assets: Asset[];
+  onUpload: (f: File) => Promise<void>;
   onSong: (takes: Take[]) => void;
   onArrangement: (a: Arr) => void;
   onRate: (takeId: string, r: "keep" | "discard" | null) => void;
@@ -149,12 +151,16 @@ export default function Studio(p: Props) {
   const [anchor, setAnchor] = useState<number | null>(null);
   const [snap, setSnap] = useState<"section" | "bar">("section");
   const [presetId, setPresetId] = useState("harder_drums");
-  const [lanes, setLanes] = useState<Lane[]>(["drums"]);
+  const [lanes, setLanes] = useState<AnyLane[]>(["drums"]);
   const [prompt, setPrompt] = useState("");
   const [count, setCount] = useState(2);
   const [copyFrom, setCopyFrom] = useState(1);
   const [note, setNote] = useState<string | null>(null);
   const [compareId, setCompareId] = useState<string | null>(null);
+  const [leadFile, setLeadFile] = useState("");
+  const [leadBar, setLeadBar] = useState(1);
+  const [leadDb, setLeadDb] = useState(0);
+  const fileRef = useRef<HTMLInputElement>(null);
 
   // the version being edited stays put: new edits finishing must not become the default
   const original = [...songTakes].reverse().find((t) => !t.parent) ?? songTakes[songTakes.length - 1] ?? null;
@@ -165,7 +171,10 @@ export default function Studio(p: Props) {
   const preset = studio.presets.find((x) => x.id === presetId) ?? studio.presets[0];
 
   useEffect(() => {
-    setLanes([...preset.lanes]);
+    if (preset.job === "clear") {
+      const have = (["lead", "adlibs", "vocalisms"] as VocalLane[]).find((l) => base?.lanes?.[l]);
+      setLanes([have ?? "lead"]);
+    } else setLanes([...preset.lanes]);
     setNote(null);
   }, [preset.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -229,7 +238,7 @@ export default function Studio(p: Props) {
   const fromS = Math.max(0, (shown.start - 1 - studio.context_bars) * barS);
   const toS = Math.min(total * barS, (shown.end + studio.context_bars) * barS);
 
-  const toggleLane = (l: Lane) =>
+  const toggleLane = (l: AnyLane) =>
     setLanes((cur) => (cur.includes(l) ? (cur.length > 1 ? cur.filter((x) => x !== l) : cur) : [...cur, l]));
 
   const apply = async () => {
@@ -245,6 +254,19 @@ export default function Studio(p: Props) {
         });
         p.onSong(s.takes);
         setNote(`Copied bars ${copyFrom}–${copyFrom + end - start} to bars ${start}–${end} as a new take.`);
+      } else if (preset.job === "vocal") {
+        const s = await api.makeVocals(p.songId, base.id, {
+          preset: preset.id,
+          start_bar: start,
+          end_bar: end,
+          count,
+        });
+        p.onSong(s.takes);
+        setCompareId(null);
+      } else if (preset.job === "clear") {
+        const s = await api.clearVocals(p.songId, base.id, { layer: lanes[0], start_bar: start, end_bar: end });
+        p.onSong(s.takes);
+        setNote(`Cleared bars ${start}–${end} as a new take.`);
       } else if (preset.job === "event") {
         const e: ArrEvent = { ...makeEvent("only_808", start, null), length_bars: end - start + 1 };
         p.onArrangement({ ...arrangement, events: [...arrangement.events, e] });
@@ -279,7 +301,22 @@ export default function Studio(p: Props) {
       ? "Copy now"
       : preset.job === "event"
         ? "Add 808-only event"
-        : `Make ${count} version${count > 1 ? "s" : ""}`;
+        : preset.job === "clear"
+          ? "Clear now"
+          : `Make ${count} version${count > 1 ? "s" : ""}`;
+  const vocalLanes = meta.vocals.layers.filter((l) => base.lanes?.[l.id] || lanes.includes(l.id as AnyLane));
+  const leadAssets = p.assets.filter((a) => a.kind === "vocal");
+  const placeLead = async () => {
+    if (!leadFile) return;
+    setNote(null);
+    try {
+      const s = await api.ownLead(p.songId, base.id, { asset: leadFile, start_bar: leadBar, gain_db: leadDb });
+      p.onSong(s.takes);
+      setNote("Placed your lead as a new take. Add ad-libs and vocalisms around it with the presets above.");
+    } catch (e) {
+      p.onError(e);
+    }
+  };
   const parent = base.parent ? byId.get(base.parent) : undefined;
   const inSel = (bar: number) => bar >= shown.start && bar <= shown.end;
 
@@ -352,7 +389,7 @@ export default function Studio(p: Props) {
                 });
               })()}
             </div>
-            {meta.arrangement.lanes.map((lane) => (
+            {[...meta.arrangement.lanes, ...vocalLanes.map((l) => ({ id: l.id as AnyLane, label: l.label }))].map((lane) => (
               <div className="g-row g-lane" key={lane.id}>
                 <span className="g-label">{lane.label}</span>
                 <div className="g-cells" style={{ width: total * BAR_W }}>
@@ -403,7 +440,12 @@ export default function Studio(p: Props) {
         <p className={`small ${typeof region === "string" ? "bad" : ""}`} aria-live="polite">
           {typeof region === "string" ? region : `Will change ${regionText}${preset.job === "repaint" ? ` · the engine also hears ${studio.context_bars} bar of context on each side` : ""}.`}
         </p>
-        {preset.job !== "event" && (
+        {preset.job === "clear" && (
+          <Field label="Clear" hint="which layer">
+            <Seg value={lanes[0]} options={meta.vocals.layers} onChange={(id) => setLanes([id as AnyLane])} />
+          </Field>
+        )}
+        {preset.job !== "event" && preset.job !== "vocal" && preset.job !== "clear" && (
           <Field label="Change" hint="what to change in the selection">
             <div className="chips">
               {meta.arrangement.lanes.map((l) => (
@@ -430,15 +472,68 @@ export default function Studio(p: Props) {
             </Field>
           </>
         )}
+        {preset.job === "vocal" && (
+          <>
+            <p className="muted small">
+              Every section the selection touches is made again for this layer, over the beat{preset.layer !== "lead" ? " and the lead" : ""}, in the song's one voice.
+            </p>
+            <Field label="Versions to make">
+              <Seg value={count} options={[1, 2, 3, 4].map((n) => ({ id: n, label: String(n) }))} onChange={setCount} />
+            </Field>
+          </>
+        )}
         {preset.job === "copy" && (
           <Field label="Copy from bar" hint={`${end - start + 1} bars, from where?`}>
             <input type="number" aria-label="Copy from bar" min={1} max={total} value={copyFrom} onChange={(e) => setCopyFrom(Math.max(1, Number(e.target.value) || 1))} />
           </Field>
         )}
         <button type="button" className="primary big" disabled={typeof region === "string" || p.busy} onClick={() => void apply()}>
-          {p.busy && preset.job === "repaint" ? "Making versions…" : applyLabel}
+          {p.busy && (preset.job === "repaint" || preset.job === "vocal") ? "Making versions…" : applyLabel}
         </button>
         {note && <p className="check ok">{note}</p>}
+      </section>
+
+      <section className="panel">
+        <h3>Your own lead</h3>
+        <p className="muted small">
+          Upload a lead you recorded and place it on the bar grid. Then add ad-libs and vocalisms around it with the presets above.
+        </p>
+        <div className="row">
+          <select aria-label="Lead file" value={leadFile} onChange={(e) => setLeadFile(e.target.value)}>
+            <option value="">Choose a file…</option>
+            {leadAssets.map((a) => (
+              <option key={a.name} value={a.name}>
+                {a.name} ({a.duration_s.toFixed(1)} s)
+              </option>
+            ))}
+          </select>
+          <button type="button" onClick={() => fileRef.current?.click()}>
+            Upload…
+          </button>
+          <input
+            ref={fileRef}
+            type="file"
+            accept="audio/*,.wav,.flac,.mp3,.ogg"
+            hidden
+            aria-label="Upload a lead"
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              e.target.value = "";
+              if (f) void p.onUpload(f);
+            }}
+          />
+        </div>
+        <div className="row">
+          <Field label="Starts on bar">
+            <input type="number" aria-label="Lead starts on bar" min={1} max={total} value={leadBar} onChange={(e) => setLeadBar(Math.max(1, Math.min(total, Number(e.target.value) || 1)))} />
+          </Field>
+          <Field label="Level" hint={`${leadDb} dB`}>
+            <input type="range" aria-label="Lead level" min={-24} max={12} value={leadDb} onChange={(e) => setLeadDb(Number(e.target.value))} />
+          </Field>
+        </div>
+        <button type="button" disabled={!leadFile || p.busy} onClick={() => void placeLead()}>
+          Place the lead
+        </button>
       </section>
 
       <section className="panel">
@@ -455,7 +550,11 @@ export default function Studio(p: Props) {
                 {t.edit?.label}, {t.edit && t.edit.start_bar === t.edit.end_bar ? `bar ${t.edit.start_bar}` : `bars ${t.edit?.start_bar}–${t.edit?.end_bar}`}
               </span>
               {t.status === "queued" && <span className="badge">Waiting</span>}
-              {t.status === "running" && <span className="badge running">Repainting…</span>}
+              {t.status === "running" && (
+                <span className="badge running">
+                  {t.edit?.kind === "vocal" ? `Singing… ${t.edit.steps_done ?? 0}/${t.edit.steps_total ?? "?"}` : "Repainting…"}
+                </span>
+              )}
               {t.status === "processing" && <span className="badge running">Splicing…</span>}
               {t.status === "failed" && <span className="badge bad">Failed</span>}
               {t.rating === "keep" && <span className="badge keep">Kept</span>}
@@ -469,6 +568,11 @@ export default function Studio(p: Props) {
                   <p className="muted small">
                     Matched level {t.edit.gain_db ?? 0} dB
                     {t.edit.shift_ms ? `, timing moved ${t.edit.shift_ms} ms` : ", timing already on the grid"}.
+                  </p>
+                )}
+                {t.edit?.failed && t.edit.failed.length > 0 && (
+                  <p className="check drift">
+                    ⚠ {t.edit.failed.length} part{t.edit.failed.length > 1 ? "s" : ""} could not be made: {t.edit.failed.map((f) => f.step).join("; ")}
                   </p>
                 )}
                 {t.edit?.length_note && <p className="check drift">⚠ {t.edit.length_note}</p>}

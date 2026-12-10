@@ -17,6 +17,8 @@ All engine tests use fakes (a fake ACE-Step API and a fake ComfyUI). No job has 
 | A5 | Grid lock on real output: how far real tempo wanders inside a take | Lock fixes a steady offset or tempo error, not a wandering tempo. It reports drift and warns | Make a song take and read "drift" on the take; over about 30 ms it warns |
 | A6 | Repaint on real audio: does it leave the context bars alone, and does a lane edit pull in other instruments? | The splice assumes the context bars come back unchanged. It checks and corrects timing and level, not content | Run `hhs spike run --only repaint` and listen to a Studio edit with A/B |
 | A7 | Speed on real songs: the lane split took about 8 s per minute of audio on the build machine's CPU; render and splice times on a 3-minute song are unmeasured | Long songs may feel slow after each take | Time one 64-bar take |
+| A9 | Vocals (R4) through lego: whether ACE-Step's `lego` task with track `vocals` or `backing_vocals` returns only the new vocal stem, whether it follows the lyrics and the bar region, and whether `HHS_ACESTEP_LEAD_TRACK` and `HHS_ACESTEP_BACKING_TRACK` are the right names | If lego returns the whole mix, the vocal lanes contain the beat again and the mix doubles it. The app warns when a stem follows the beat's rhythm closely | Make vocals for one hook, solo the Lead lane (Studio grid or stems export) and listen. If it has the beat in it, set `HHS_VOCAL_PATH=extract` and try again |
+| A10 | Vocal quality: whether one voice holds across sections and jobs, whether ad-libs land in gaps, whether the voice presets sound like their names, whether lyrics are sung in time | The same seed and voice words are sent every time, which is a request, not a guarantee | Make a 3-section vocal take and listen for voice changes between sections |
 | A8 | Windows specifics: starting and stopping ComfyUI and ACE-Step, paths with spaces, and whether `ffmpeg` is on PATH | Without ffmpeg grid lock changes tempo by resampling, which moves pitch slightly, and MP3 export is refused | `hhs doctor` should show ffmpeg; install it if not |
 
 ## B. Approximations in what exists
@@ -42,23 +44,31 @@ All engine tests use fakes (a fake ACE-Step API and a fake ComfyUI). No job has 
   moves its children up to its parent.
 - **No redo.** Undo is picking the parent; every version stays, so nothing is lost.
 
+- **Vocal jobs run one section at a time over a mix.** Each job hears the beat (and the earlier
+  layers) for its section plus one bar each side. Long sections over 32 bars are refused: split them.
+- **A failed vocal step is skipped, not retried.** The take is kept if at least one step worked and
+  lists the parts that failed. Redo them from the Studio.
+- **Levels are loudness-matched, not mixed.** Each vocal piece is matched to a fixed level (lead
+  -20, ad-libs -24, vocalisms -26 dBFS RMS) before the Arrangement level sliders apply.
+
 ## C. Left out on purpose, with the release that adds it
 
 | Item | Where it goes |
 | --- | --- |
-| Vocals: lead, ad-libs, vocalisms, voice per song, per-section vocal plan, own-lead upload | R4 |
-| Base model download and use (extract, lego, complete are base-only) | R4 |
-| "New melody, same chords" (lego) in the Studio | R4, needs the base model |
+| "New melody, same chords" (lego) in the Studio | Still off. The base model is now used for vocals, but this preset was not built in R4 |
+| Karaoke-model fallback (generate full vocals, then split lead from backing) | Not built. R4 has the `extract` fallback instead (`HHS_VOCAL_PATH=extract`) |
+| Reuse one generated hook for the next hook across different lengths | R4 copies only between sections of equal bars (`same as`) |
+| Vocal lane events (a stop that mutes the vocal, a vocal filter) | Events change Drums + 808 and Music only. Vocals follow levels, not events |
+| Pitch or timing correction of vocals, vocal effects (reverb, delay, auto-tune) | Not scheduled |
 | Sample mode, sample screen, Sample lane, "Add instrument here", instrument lanes, practice-only flag | R5 |
 | Beat switch as an Arrangement event (new tempo or key mid-song) | R6 |
 | MiniMax whole-song drafts and their split into lanes | R6 |
 | Harmony lock, Harmony Check rework, LAN access from a phone | R6 |
 | Cover (same notes, new sound) in the Studio | Not scheduled. "Describe it" repaints only |
-| 5-stem export | R4, with the vocal lanes |
 
 ## D. Testing gaps
 
-- No test has touched a GPU or a real model. 195 automated tests use fakes and synthetic audio.
+- No test has touched a GPU or a real model. 227 automated tests use fakes and synthetic audio.
 - The browser smoke runs (real Chromium against the fake engines) were run by hand. They are now kept
   in `scripts/ui/` and are not part of `pytest`. The R1 smoke script was not kept in sync with the
   new tabs.

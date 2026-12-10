@@ -1,11 +1,17 @@
 import { useRef, useState } from "react";
 import { Field, Seg } from "./controls";
-import type { ArrEvent, Arrangement as Arr, Asset, EventType, Lane, Meta, Section } from "./types";
+import type { ArrEvent, Arrangement as Arr, Asset, EventType, Lane, Meta, Section, SectionVocals } from "./types";
 
 const BAR_W = 30;
 const BEATS = 4;
 
 const newId = () => Math.random().toString(16).slice(2, 10).padEnd(8, "0");
+
+export const emptyVocals = (): SectionVocals => ({
+  lead: { on: false, lyrics: "", delivery: "flow", same_as: null },
+  adlibs: { on: false, cue: "", density: "sparse", delivery: "hype", same_as: null },
+  vocalisms: { on: false, kind: "ooh", delivery: "dry", same_as: null },
+});
 
 const LENGTH_LABEL: Record<number, string> = { 2: "½ bar", 4: "1 bar", 8: "2 bars" };
 
@@ -126,7 +132,7 @@ export default function ArrangementEditor({
       events: arrangement.events.map((e) => (e.id === id ? { ...e, ...patch } : e)),
     });
   const addEvent = (type: EventType, bar: number) => {
-    const e = makeEvent(type, bar, assets[0]?.name ?? null);
+    const e = makeEvent(type, bar, assets.find((a) => a.kind !== "vocal")?.name ?? null);
     onChange({ ...arrangement, events: [...arrangement.events, e] });
     setSelected(e.id);
     setPickBar(null);
@@ -217,7 +223,7 @@ export default function ArrangementEditor({
         <div className="row-head">
           <button
             type="button"
-            onClick={() => setSections([...arrangement.sections, { id: newId(), kind: "verse", bars: 8, name: "" }])}
+            onClick={() => setSections([...arrangement.sections, { id: newId(), kind: "verse", bars: 8, name: "", vocals: emptyVocals() }])}
           >
             + Section
           </button>
@@ -473,7 +479,7 @@ export default function ArrangementEditor({
                       onChange={(e) => setEvent(sel.id, { asset: e.target.value || null })}
                     >
                       <option value="">Choose a file…</option>
-                      {assets.map((a) => (
+                      {assets.filter((a) => a.kind !== "vocal").map((a) => (
                         <option key={a.name} value={a.name}>
                           {a.name} ({a.duration_s.toFixed(1)} s)
                         </option>

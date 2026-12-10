@@ -18,7 +18,7 @@ import numpy as np
 import soundfile as sf
 from scipy import signal
 
-from .arrangement import LANE_LABELS, LANES
+from .arrangement import ALL_LANES, LANE_LABELS, LANES
 from .banned import filter_text
 from .jobs import JobSpec, JobType
 from .projects import NotFound, ProjectError, ProjectStore, Song, Take
@@ -55,9 +55,11 @@ class StudioPreset:
     lanes: tuple[str, ...]
     region: str  # selection | last_bar | bar_before | to_section_end
     phrase: str = ""  # added to the take's caption; empty for free text and copy
-    job: str = "repaint"  # repaint | copy | event | lego
+    job: str = "repaint"  # repaint | copy | event | lego | vocal | clear
     available: bool = True
     why: str = ""  # when not available
+    layer: str = ""  # vocal presets: the layer they make
+    overrides: tuple[tuple[str, str], ...] = ()  # vocal presets: what they set for that layer
 
 
 PRESETS: tuple[StudioPreset, ...] = (
@@ -118,6 +120,84 @@ PRESETS: tuple[StudioPreset, ...] = (
         job="event",
     ),
     StudioPreset(
+        "redo_lead",
+        "Redo the lead",
+        "Makes the lead again for the sections in the selection, from "
+        "their lyrics on the Arrangement tab.",
+        ("lead",),
+        "selection",
+        job="vocal",
+        layer="lead",
+    ),
+    StudioPreset(
+        "more_adlibs",
+        "More ad-libs",
+        "Busy ad-libs over the beat and lead.",
+        ("adlibs",),
+        "selection",
+        job="vocal",
+        layer="adlibs",
+        overrides=(("density", "busy"),),
+    ),
+    StudioPreset(
+        "fewer_adlibs",
+        "Fewer ad-libs",
+        "A few short ad-libs over the beat and lead.",
+        ("adlibs",),
+        "selection",
+        job="vocal",
+        layer="adlibs",
+        overrides=(("density", "sparse"),),
+    ),
+    StudioPreset(
+        "echo_adlibs",
+        "Echo the last words",
+        "Ad-libs that echo the end of each line.",
+        ("adlibs",),
+        "selection",
+        job="vocal",
+        layer="adlibs",
+        overrides=(("delivery", "echo"),),
+    ),
+    StudioPreset(
+        "add_oohs",
+        "Add oohs",
+        "Soft sustained oohs under the selection.",
+        ("vocalisms",),
+        "selection",
+        job="vocal",
+        layer="vocalisms",
+        overrides=(("kind", "ooh"),),
+    ),
+    StudioPreset(
+        "add_hums",
+        "Add hums",
+        "Closed-mouth humming under the selection.",
+        ("vocalisms",),
+        "selection",
+        job="vocal",
+        layer="vocalisms",
+        overrides=(("kind", "hum"),),
+    ),
+    StudioPreset(
+        "add_chant",
+        "Add a chant",
+        "A shouted group chant in the selection.",
+        ("vocalisms",),
+        "selection",
+        job="vocal",
+        layer="vocalisms",
+        overrides=(("kind", "chant"),),
+    ),
+    StudioPreset(
+        "clear_vocals",
+        "Clear a vocal layer here",
+        "Silences the chosen vocal layer in the selection. No AI.",
+        ("lead", "adlibs", "vocalisms"),
+        "selection",
+        job="clear",
+    ),
+    StudioPreset(
         "new_melody",
         "New melody, same chords",
         "Makes a new Music part over the rest. Needs the base model.",
@@ -159,14 +239,19 @@ def section_end_for(song: Song, bar: int) -> int | None:
     return None
 
 
-def preset_summary() -> list[dict[str, Any]]:
-    return [
-        {
-            "id": p.id, "label": p.label, "help": p.help, "lanes": list(p.lanes),
-            "region": p.region, "job": p.job, "available": p.available, "why": p.why,
-        }
-        for p in PRESETS
-    ]  # fmt: skip
+def preset_summary(vocals_ok: bool = True, vocals_why: str = "") -> list[dict[str, Any]]:
+    out = []
+    for p in PRESETS:
+        ready = vocals_ok or p.job != "vocal"
+        out.append(
+            {
+                "id": p.id, "label": p.label, "help": p.help, "lanes": list(p.lanes),
+                "region": p.region, "job": p.job, "layer": p.layer,
+                "available": p.available and ready,
+                "why": p.why if not p.available else ("" if ready else vocals_why),
+            }
+        )  # fmt: skip
+    return out
 
 
 def _read(path: Path) -> tuple[np.ndarray, int]:
@@ -205,7 +290,9 @@ class StudioService:
     def _lane_audio(self, song_id: str, take: Take) -> tuple[dict[str, np.ndarray], int]:
         assert take.lanes
         lanes, sr = {}, 0
-        for name in LANES:
+        for name in ALL_LANES:  # beat lanes and any vocal lanes the take has
+            if name not in take.lanes:
+                continue
             path = self.store.resolve_file(song_id, take.lanes[name])
             if not path.is_file():
                 raise NotFound("a lane file is missing from the project folder")
@@ -213,10 +300,14 @@ class StudioService:
         n = min(len(v) for v in lanes.values())
         return {k: v[:n] for k, v in lanes.items()}, sr
 
-    def _check_lanes(self, lanes: list[str]) -> list[str]:
-        if not lanes or any(x not in LANES for x in lanes) or len(set(lanes)) != len(lanes):
-            raise ProjectError("pick Drums + 808, Music or both")
-        return [x for x in LANES if x in lanes]
+    def _check_lanes(self, lanes: list[str], allowed: tuple[str, ...] = LANES) -> list[str]:
+        if not lanes or any(x not in allowed for x in lanes) or len(set(lanes)) != len(lanes):
+            raise ProjectError(
+                "pick Drums + 808, Music or both"
+                if allowed == LANES
+                else "pick lanes from " + ", ".join(LANE_LABELS[x] for x in allowed)
+            )
+        return [x for x in allowed if x in lanes]
 
     def _new_takes(
         self, song_id: str, parent: Take, count: int, edit: dict[str, Any], status: str
@@ -408,13 +499,9 @@ class StudioService:
 
             split = split_drums_music(new, sr)
             parts = {"drums": split.drums, "music": split.music}
-            out = {}
-            for name in LANES:
-                out[name] = (
-                    splice(lanes[name], parts[name], w0, s, e, sr)
-                    if name in take.edit["lanes"]
-                    else lanes[name]
-                )
+            out = dict(lanes)  # vocal lanes ride along unchanged
+            for name in take.edit["lanes"]:
+                out[name] = splice(lanes[name], parts[name], w0, s, e, sr)
             self._save(
                 song_id,
                 take,
@@ -434,11 +521,13 @@ class StudioService:
     ) -> None:
         folder = self.store.audio_dir(song_id)
         files = {}
-        for name in LANES:
+        for name in ALL_LANES:
+            if name not in lanes:
+                continue
             path = folder / f"take-{take.id}-{name}.flac"
             write_flac(path, lanes[name], sr)
             files[name] = f"audio/{path.name}"
-        mix = np.clip(lanes["drums"] + lanes["music"], -1.0, 1.0)
+        mix = np.clip(sum(lanes.values()), -1.0, 1.0)
         mix_path = folder / f"take-{take.id}.flac"
         write_flac(mix_path, mix, sr)
         edit = {**(take.edit or {}), **extra.pop("edit", {})}
@@ -468,7 +557,7 @@ class StudioService:
         song = self.store.load(song_id)
         parent = self._base_take(song, take_id)
         assert parent.bars
-        target = self._check_lanes(lanes or list(LANES))
+        target = self._check_lanes(lanes or list(LANES), ALL_LANES)
         src, dst = (
             Region(source_start, source_start + bars - 1),
             Region(target_start, target_start + bars - 1),
@@ -485,6 +574,9 @@ class StudioService:
             "start_bar": dst.start, "end_bar": dst.end, "lanes": target,
             "source_start": src.start, "source_end": src.end, "prompt": "", "removed": [],
         }  # fmt: skip
+        missing = [LANE_LABELS[x] for x in target if x not in (parent.lanes or {})]
+        if missing:
+            raise ProjectError(f"this take has no {', '.join(missing)} yet")
         updated, [take] = self._new_takes(song_id, parent, 1, edit, "processing")
         try:
             lanes_audio, sr = self._lane_audio(song_id, parent)
@@ -494,7 +586,7 @@ class StudioService:
             m = de - ds  # same bar count, so the lengths differ by a sample of rounding at most
             h = max(1, int(sr * XFADE_MS / 2000))
             out = {}
-            for name in LANES:
+            for name in lanes_audio:
                 x = lanes_audio[name]
                 if name not in target:
                     out[name] = x
@@ -508,6 +600,8 @@ class StudioService:
             self._save(song_id, take, out, sr, {"edit": {}, "notes": []})
         except Exception as exc:  # noqa: BLE001
             self.base._mark(song_id, take.id, status="failed", error=f"copy failed: {exc}")
+            if isinstance(exc, ProjectError):
+                raise
             raise ProjectError(f"copy failed: {exc}") from None
         return self.store.load(song_id)
 

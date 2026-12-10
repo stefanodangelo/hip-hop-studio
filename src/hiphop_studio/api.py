@@ -25,6 +25,7 @@ from .routes import build_router
 from .sketch import SketchService
 from .songrender import SongRenderer
 from .studio import StudioService
+from .vocals import VocalService
 
 
 class JobRequest(BaseModel):
@@ -94,6 +95,7 @@ def create_app(
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         yield
+        vocals.close()
         service.close()
         jobs.close()
         for proc in processes.values():
@@ -108,9 +110,12 @@ def create_app(
     service = SketchService(store, jobs, manager, backend)
     renderer = SongRenderer(store)
     studio = StudioService(service, renderer)
-    app.include_router(build_router(store, service, manager, backend, studio, renderer))
+    vocals = VocalService(studio, settings)
+    app.include_router(
+        build_router(store, service, manager, backend, studio, renderer, vocals, settings)
+    )
     app.state.store, app.state.service, app.state.manager = store, service, manager
-    app.state.studio = studio
+    app.state.studio, app.state.vocals = studio, vocals
     app.state.jobs = jobs
 
     @app.get("/health")

@@ -28,6 +28,8 @@ export type KeyCheck = {
 };
 
 export type Lane = "drums" | "music";
+export type VocalLane = "lead" | "adlibs" | "vocalisms";
+export type AnyLane = Lane | VocalLane;
 export type EventType =
   | "beat_stop"
   | "drop_out"
@@ -38,7 +40,13 @@ export type EventType =
   | "hat_roll"
   | "beat_switch";
 
-export type Section = { id: string; kind: string; bars: number; name: string };
+export type SectionVocals = {
+  lead: { on: boolean; lyrics: string; delivery: string; same_as: string | null };
+  adlibs: { on: boolean; cue: string; density: string; delivery: string; same_as: string | null };
+  vocalisms: { on: boolean; kind: string; delivery: string; same_as: string | null };
+};
+
+export type Section = { id: string; kind: string; bars: number; name: string; vocals: SectionVocals };
 
 export type ArrEvent = {
   id: string;
@@ -56,19 +64,22 @@ export type ArrEvent = {
   gain_db: number;
 };
 
-export type Arrangement = { sections: Section[]; events: ArrEvent[] };
+export type Arrangement = { sections: Section[]; events: ArrEvent[]; levels: Partial<Record<AnyLane, number>> };
 
-export type Asset = { name: string; duration_s: number };
+export type Asset = { name: string; duration_s: number; kind: "tag" | "vocal" };
 
 export type TakeEdit = {
-  kind: "repaint" | "copy";
+  kind: "repaint" | "copy" | "vocal" | "clear" | "own_lead";
   preset: string;
   label: string;
   start_bar: number;
   end_bar: number;
-  lanes: Lane[];
+  lanes: AnyLane[];
   prompt: string;
   removed: string[];
+  steps_total?: number;
+  steps_done?: number;
+  failed?: { step: string; error: string }[];
   shift_ms?: number;
   gain_db?: number;
   timing_match?: number;
@@ -136,14 +147,29 @@ export type Meta = {
   key_roots: string[];
   presets: Record<string, Brief>;
   export_formats: string[];
+  vocals: {
+    available: boolean;
+    why: string;
+    path: string;
+    voices: { id: string; label: string; phrase: string }[];
+    default_voice: string;
+    layers: Opt[];
+    lead_delivery: Opt[];
+    adlib_density: Opt[];
+    adlib_delivery: Opt[];
+    vocalism_kind: Opt[];
+    vocalism_delivery: Opt[];
+    max_bars: number;
+  };
   studio: {
     presets: {
       id: string;
       label: string;
       help: string;
-      lanes: Lane[];
+      lanes: AnyLane[];
       region: "selection" | "last_bar" | "bar_before" | "to_section_end";
-      job: "repaint" | "copy" | "event" | "lego";
+      job: "repaint" | "copy" | "event" | "lego" | "vocal" | "clear";
+      layer: string;
       available: boolean;
       why: string;
     }[];

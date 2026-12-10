@@ -119,6 +119,48 @@ SECTION_LABELS: dict[str, str] = {
 }  # fmt: skip
 
 
+# --- vocals (R4) ---------------------------------------------------------------------------------
+# One voice per song: the description is chosen once on the Brief and added to every vocal job.
+VOICE_PRESETS: dict[str, tuple[str, str]] = {
+    "deep_male": ("Deep male rap", "deep male rapper, low voice, confident, close microphone"),
+    "raspy_male": ("Raspy male rap", "raspy male rapper, gritty voice, intense"),
+    "melodic_male": ("Melodic male", "male melodic rap singer, smooth voice, autotuned feel"),
+    "female_rap": ("Female rap", "female rapper, clear strong voice, confident"),
+    "female_melodic": ("Female melodic", "female singer rapper, smooth melodic voice"),
+}
+DEFAULT_VOICE = "deep_male"
+
+LEAD_DELIVERY: dict[str, tuple[str, str]] = {
+    "flow": ("Steady flow", "rap vocal with a steady confident flow"),
+    "energy": ("High energy", "high energy aggressive rap vocal, punchy"),
+    "double": ("Doubled lines", "rap vocal with doubled lines, layered and thick"),
+}
+ADLIB_DENSITY: dict[str, tuple[str, str]] = {
+    "sparse": ("Sparse", "a few short ad-libs"),
+    "busy": ("Busy", "frequent short ad-libs after almost every line"),
+}
+ADLIB_DELIVERY: dict[str, tuple[str, str]] = {
+    "echo": ("Echo last words", "ad-libs echoing the last word of each line"),
+    "call_response": ("Call and response", "ad-libs answering the lead like a call and response"),
+    "hype": ("Hype", "hype ad-libs, shouts and short exclamations"),
+}
+VOCALISM_KIND: dict[str, tuple[str, str, str]] = {
+    "ooh": ("Oohs", "soft sustained ooh vocals", "ooh, ooh, ooh"),
+    "hum": ("Hums", "closed-mouth humming vocal", "mm, hmm, mm"),
+    "chant": ("Chant", "group chant, shouted hey", "hey! hey! hey!"),
+    "chop": ("Vocal chops", "short chopped vocal syllables", "ah, ah, ah"),
+}
+VOCALISM_DELIVERY: dict[str, tuple[str, str]] = {
+    "dry": ("Dry", "dry close vocal"),
+    "airy": ("Airy", "airy reverberant vocal"),
+    "pitch_up": ("Pitched up", "pitched up vocal"),
+    "pitch_down": ("Pitched down", "pitched down vocal, deep"),
+}
+LYRIC_TAG: dict[str, str] = {
+    "intro": "Intro", "verse": "Verse", "hook": "Chorus", "bridge": "Bridge", "outro": "Outro",
+}  # fmt: skip
+
+
 @dataclass(frozen=True)
 class InstrumentDef:
     label: str

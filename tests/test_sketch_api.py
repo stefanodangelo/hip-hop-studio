@@ -59,7 +59,7 @@ def new_song(client, **kw):
 
 def test_meta_exposes_everything_the_ui_needs(client):
     m = client.get("/api/meta").json()
-    assert m["release"] == "R3" and m["features"]["vocals"] is False
+    assert m["release"] == "R4" and m["features"]["vocals"] is True
     assert {s["id"] for s in m["subgenres"]} >= {"trap", "boom_bap", "drill_uk", "lofi"}
     assert len(m["instruments"]) == 20 and m["max_instruments"] == 3
     assert m["presets"]["trap"]["bpm"] == 140 and m["presets"]["trap"]["lead"] == "bells"
@@ -131,9 +131,9 @@ def test_brief_edit_changes_the_next_caption(client):
 def test_later_release_inputs_are_rejected(client):
     sid = new_song(client)["id"]
     brief = client.get(f"/api/projects/{sid}").json()["brief"]
-    brief["vocals"] = {"layers": ["lead"], "voice": ""}
+    brief["sample"] = {"mode": "generate"}
     r = client.put(f"/api/projects/{sid}/brief", json=brief)
-    assert r.status_code == 422 and "R4" in r.json()["detail"]
+    assert r.status_code == 422 and "R5" in r.json()["detail"]
     bad = client.get(f"/api/projects/{sid}").json()["brief"] | {"hats": []}
     assert client.put(f"/api/projects/{sid}/brief", json=bad).status_code == 422
 

@@ -13,13 +13,16 @@ import numpy as np
 import soundfile as sf
 from scipy import signal
 
-from .arrangement import LANES
+from .arrangement import ALL_LANES, LANES
 from .projects import NotFound, ProjectError, ProjectStore, Song, Take
 from .render import Rendered, read_lanes, render, render_key, write_flac
 
 ASSET_EXTENSIONS = {".wav", ".flac", ".ogg", ".mp3", ".aiff", ".aif"}
 MAX_ASSET_BYTES = 20 * 1024 * 1024
 MAX_ASSET_SECONDS = 30.0
+MAX_VOCAL_ASSET_BYTES = 80 * 1024 * 1024
+MAX_VOCAL_ASSET_SECONDS = 300.0
+VOCAL_PREFIX = "vocal_"  # uploaded lead vocals are kept apart from producer tags by name
 
 
 def safe_asset_name(name: str) -> str:
@@ -74,10 +77,15 @@ class SongRenderer:
             return self._locks.setdefault(key, threading.Lock())
 
     # -- assets ------------------------------------------------------------------------------------
-    def save_asset(self, song_id: str, filename: str, content: bytes) -> dict[str, object]:
-        if len(content) > MAX_ASSET_BYTES:
-            raise ProjectError("that file is over 20 MB")
+    def save_asset(
+        self, song_id: str, filename: str, content: bytes, kind: str = "tag"
+    ) -> dict[str, object]:
+        vocal = kind == "vocal"
+        if len(content) > (MAX_VOCAL_ASSET_BYTES if vocal else MAX_ASSET_BYTES):
+            raise ProjectError("that file is over 80 MB" if vocal else "that file is over 20 MB")
         name = safe_asset_name(filename)
+        if vocal and not name.startswith(VOCAL_PREFIX):
+            name = VOCAL_PREFIX + name
         folder = self.store.assets_dir(song_id)
         folder.mkdir(parents=True, exist_ok=True)
         path = folder / name
@@ -87,10 +95,13 @@ class SongRenderer:
         except ProjectError:
             path.unlink(missing_ok=True)
             raise
-        if len(data) / sr > MAX_ASSET_SECONDS:
+        limit = MAX_VOCAL_ASSET_SECONDS if vocal else MAX_ASSET_SECONDS
+        if len(data) / sr > limit:
             path.unlink(missing_ok=True)
-            raise ProjectError(f"tags are limited to {MAX_ASSET_SECONDS:g} seconds")
-        return {"name": name, "duration_s": round(len(data) / sr, 2)}
+            raise ProjectError(
+                f"{'vocal files' if vocal else 'tags'} are limited to {limit:g} seconds"
+            )
+        return {"name": name, "duration_s": round(len(data) / sr, 2), "kind": kind}
 
     def list_assets(self, song_id: str) -> list[dict[str, object]]:
         folder = self.store.assets_dir(song_id)
@@ -99,7 +110,13 @@ class SongRenderer:
             if p.suffix.lower() in ASSET_EXTENSIONS:
                 try:
                     data, sr = read_audio_any(p)
-                    out.append({"name": p.name, "duration_s": round(len(data) / sr, 2)})
+                    out.append(
+                        {
+                            "name": p.name,
+                            "duration_s": round(len(data) / sr, 2),
+                            "kind": "vocal" if p.name.startswith(VOCAL_PREFIX) else "tag",
+                        }
+                    )
                 except ProjectError:
                     continue
         return out
@@ -123,7 +140,9 @@ class SongRenderer:
             or not take.bars
         ):
             raise ProjectError("this take has no lanes to render")
-        return {k: Path(v) for k, v in take.lanes.items()}
+        if any(name not in take.lanes for name in LANES):
+            raise ProjectError("this take has no lanes to render")
+        return {k: Path(v) for k, v in take.lanes.items() if k in ALL_LANES}
 
     def _events(self, song: Song, take: Take):  # noqa: ANN202
         limit = (take.bars or 0) * 4
@@ -132,14 +151,20 @@ class SongRenderer:
     def rendered(self, song: Song, take: Take) -> tuple[Rendered, int]:
         rel = self._check(take)
         paths = {k: self.store.resolve_file(song.id, str(v)) for k, v in rel.items()}
-        for name in LANES:
+        for name in paths:
             if not paths[name].is_file():
                 raise NotFound("a lane file is missing from the project folder")
         lanes, sr = read_lanes(paths)
         assert take.bars is not None
-        return render(
-            lanes, self._events(song, take), take.bars, sr, self._load_assets(song, sr)
-        ), sr
+        rendered = render(
+            lanes,
+            self._events(song, take),
+            take.bars,
+            sr,
+            self._load_assets(song, sr),
+            levels=song.arrangement.levels,
+        )
+        return rendered, sr
 
     def render_path(self, song: Song, take: Take) -> Path:
         """The rendered mix as FLAC, made now if the arrangement changed since the last one."""
@@ -151,7 +176,9 @@ class SongRenderer:
             for e in events
             if e.type == "producer_tag" and e.asset
         ]
-        key = render_key(events, take.bars or 0, True, [*paths.values(), *asset_files])
+        key = render_key(
+            events, take.bars or 0, True, [*paths.values(), *asset_files], song.arrangement.levels
+        )
         out_dir = self.store.renders_dir(song.id)
         out = out_dir / f"{take.id}-{key}.flac"
         with self._lock_for(f"{song.id}/{take.id}"):

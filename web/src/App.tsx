@@ -3,6 +3,7 @@ import { api } from "./api";
 import ArrangementEditor from "./Arrangement";
 import BriefForm from "./BriefForm";
 import Studio from "./Studio";
+import VocalPlan from "./Vocals";
 import TakeCard from "./TakeCard";
 import type { Arrangement, Asset, Brief, Meta, Preview, ProjectSummary, Song, Take } from "./types";
 
@@ -126,11 +127,23 @@ export default function App() {
     arrTimer.current = window.setTimeout(() => void flushArr().catch(() => undefined), 600);
   };
 
-  const upload = async (file: File) => {
+  const upload = async (file: File, kind: "tag" | "vocal" = "tag") => {
     if (!song) return;
     try {
-      await api.uploadAsset(song.id, file);
+      await api.uploadAsset(song.id, file, kind);
       setAssets(await api.assets(song.id));
+    } catch (e) {
+      fail(e);
+    }
+  };
+
+  const makeVocals = async (takeId: string, count: number) => {
+    if (!song) return;
+    setError(null);
+    try {
+      await Promise.all([flush(), flushArr()]);
+      const s = await api.makeVocals(song.id, takeId, { count });
+      setTakes(s.takes);
     } catch (e) {
       fail(e);
     }
@@ -380,6 +393,8 @@ export default function App() {
                 bpm={brief.bpm}
                 version={savedVersion}
                 busy={active}
+                assets={assets}
+                onUpload={(f) => upload(f, "vocal")}
                 onSong={setTakes}
                 onArrangement={editArr}
                 onRate={(id, r) => void mutate(api.rate(song.id, id, r))}
@@ -406,7 +421,16 @@ export default function App() {
                 bpm={brief.bpm}
                 playheadBar={playhead}
                 onChange={editArr}
-                onUpload={upload}
+                onUpload={(f) => upload(f, "tag")}
+              />
+              <VocalPlan
+                arrangement={arr}
+                brief={brief}
+                meta={meta}
+                takes={takes}
+                busy={active}
+                onChange={editArr}
+                onMake={(id, n) => void makeVocals(id, n)}
               />
               <div className="takes-head" id="song-takes">
                 <h3>Song takes</h3>

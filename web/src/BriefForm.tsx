@@ -194,6 +194,39 @@ export default function BriefForm({ brief, meta, onChange }: Props) {
         </Field>
       </section>
 
+      <section>
+        <h3>Vocals</h3>
+        {!meta.vocals.available && <p className="hint warn">{meta.vocals.why}</p>}
+        <Field label="Layers" hint="Choose none for an instrumental. The words and the plan per section are on the Arrangement tab">
+          <Chips
+            value={brief.vocals.layers}
+            options={meta.vocals.layers}
+            onToggle={(id) => {
+              const has = brief.vocals.layers.includes(id);
+              const layers = has ? brief.vocals.layers.filter((l) => l !== id) : [...brief.vocals.layers, id];
+              set({ vocals: { ...brief.vocals, layers: meta.vocals.layers.map((l) => l.id).filter((l) => layers.includes(l)) } });
+            }}
+          />
+        </Field>
+        {brief.vocals.layers.length > 0 && (
+          <Field label="Voice" hint="One voice for the whole song">
+            <Chips
+              value={[brief.vocals.voice || meta.vocals.default_voice]}
+              options={meta.vocals.voices}
+              onToggle={(id) => set({ vocals: { ...brief.vocals, voice: id } })}
+            />
+            <input
+              type="text"
+              aria-label="Voice, in your own words"
+              placeholder="Or describe the voice in your own words"
+              maxLength={200}
+              value={meta.vocals.voices.some((v) => v.id === brief.vocals.voice) ? "" : brief.vocals.voice}
+              onChange={(e) => set({ vocals: { ...brief.vocals, voice: e.target.value } })}
+            />
+          </Field>
+        )}
+      </section>
+
       <section className="later">
         <h3>Coming in later releases</h3>
         <Field label="Sample" hint={later("sample")}>
@@ -201,14 +234,6 @@ export default function BriefForm({ brief, meta, onChange }: Props) {
             value="none"
             options={[{ id: "none", label: "None" }, { id: "upload", label: "Upload" }, { id: "generate", label: "Generate" }]}
             onChange={() => undefined}
-            disabled
-          />
-        </Field>
-        <Field label="Vocals" hint={later("vocals")}>
-          <Chips
-            value={[]}
-            options={[{ id: "lead", label: "Lead" }, { id: "adlibs", label: "Ad-libs" }, { id: "vocalisms", label: "Vocalisms" }]}
-            onToggle={() => undefined}
             disabled
           />
         </Field>

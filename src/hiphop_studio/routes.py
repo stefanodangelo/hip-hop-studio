@@ -21,17 +21,32 @@ from .arrangement import (
 )
 from .banned import filter_text
 from .brief import MAX_INSTRUMENTS, Brief
+from .config import Settings
 from .engine_manager import EngineManager
 from .export import FORMATS, ExportUnavailable, export_take
 from .features import AVAILABLE_FROM, FEATURES, RELEASE, unsupported
-from .phrases import INSTRUMENT_GROUPS, INSTRUMENTS, PRESETS, SECTION_LABELS, SUBGENRE_LABELS
+from .phrases import (
+    ADLIB_DELIVERY,
+    ADLIB_DENSITY,
+    DEFAULT_VOICE,
+    INSTRUMENT_GROUPS,
+    INSTRUMENTS,
+    LEAD_DELIVERY,
+    PRESETS,
+    SECTION_LABELS,
+    SUBGENRE_LABELS,
+    VOCALISM_DELIVERY,
+    VOCALISM_KIND,
+    VOICE_PRESETS,
+)
 from .projects import NotFound, ProjectError, ProjectStore, Rating, Song, slugify
 from .prompt import SKETCH_BARS, build_prompt, preset_brief
 from .regions import CONTEXT_BARS
 from .render import stems_zip
 from .sketch import SketchService
 from .songrender import SongRenderer
-from .studio import MAX_REGION_BARS, StudioService, preset_summary
+from .studio import MAX_REGION_BARS, PRESET_BY_ID, StudioService, preset_summary
+from .vocals import LAYER_LABEL, LAYERS, MAX_VOCAL_BARS, Overrides, VocalService, ready
 
 OPTIONS: dict[str, list[dict[str, str]]] = {
     "feel": [
@@ -90,6 +105,26 @@ class CopyRequest(BaseModel):
     lanes: list[str] | None = None
 
 
+class VocalRequest(BaseModel):
+    layer: str | None = None  # None with no preset: the whole vocal plan
+    preset: str | None = None
+    start_bar: int | None = Field(None, ge=1, le=128)
+    end_bar: int | None = Field(None, ge=1, le=128)
+    count: int = Field(1, ge=1, le=4)
+
+
+class ClearRequest(BaseModel):
+    layer: str
+    start_bar: int = Field(ge=1, le=128)
+    end_bar: int = Field(ge=1, le=128)
+
+
+class OwnLeadRequest(BaseModel):
+    asset: str
+    start_bar: int = Field(1, ge=1, le=128)
+    gain_db: float = Field(0.0, ge=-24.0, le=12.0)
+
+
 class RatingRequest(BaseModel):
     rating: Rating | None = None
 
@@ -101,6 +136,8 @@ def build_router(
     backend: str,
     studio: StudioService,
     renderer: SongRenderer,
+    vocals: VocalService,
+    settings: Settings,
 ) -> APIRouter:
     router = APIRouter(prefix="/api")
 
@@ -114,6 +151,7 @@ def build_router(
 
     @router.get("/meta")
     def meta() -> dict[str, Any]:
+        vocals_ok, vocals_why = ready(settings, backend)
         return {
             "release": RELEASE,
             "features": FEATURES,
@@ -129,8 +167,26 @@ def build_router(
             "key_roots": KEY_ROOTS,
             "presets": {k: preset_brief(k).model_dump() for k in PRESETS},
             "export_formats": list(FORMATS),
+            "vocals": {
+                "available": vocals_ok,
+                "why": vocals_why,
+                "path": settings.vocal_path,
+                "voices": [
+                    {"id": k, "label": v[0], "phrase": v[1]} for k, v in VOICE_PRESETS.items()
+                ],
+                "default_voice": DEFAULT_VOICE,
+                "layers": [{"id": k, "label": LAYER_LABEL[k]} for k in LAYERS],
+                "lead_delivery": [{"id": k, "label": v[0]} for k, v in LEAD_DELIVERY.items()],
+                "adlib_density": [{"id": k, "label": v[0]} for k, v in ADLIB_DENSITY.items()],
+                "adlib_delivery": [{"id": k, "label": v[0]} for k, v in ADLIB_DELIVERY.items()],
+                "vocalism_kind": [{"id": k, "label": v[0]} for k, v in VOCALISM_KIND.items()],
+                "vocalism_delivery": [
+                    {"id": k, "label": v[0]} for k, v in VOCALISM_DELIVERY.items()
+                ],
+                "max_bars": MAX_VOCAL_BARS,
+            },
             "studio": {
-                "presets": preset_summary(),
+                "presets": preset_summary(vocals_ok, vocals_why),
                 "max_region_bars": MAX_REGION_BARS,
                 "context_bars": CONTEXT_BARS,
             },
@@ -258,16 +314,51 @@ def build_router(
             )
         )
 
+    @router.post("/projects/{song_id}/takes/{take_id}/vocals", status_code=202)
+    def make_vocals(song_id: str, take_id: str, req: VocalRequest) -> Song:
+        label, layer, overrides = "Vocals from the plan", req.layer, None
+        if req.preset:
+            preset = PRESET_BY_ID.get(req.preset)
+            if preset is None or preset.job != "vocal":
+                raise HTTPException(409, "that preset does not make vocals")
+            if req.start_bar is None or req.end_bar is None:
+                raise HTTPException(409, "select the bars to change")
+            label, layer = preset.label, preset.layer
+            overrides = Overrides(**dict(preset.overrides))
+        elif layer is not None:
+            label = f"{LAYER_LABEL.get(layer, layer)} from the plan"
+        return guard(
+            lambda: vocals.run(
+                song_id, take_id, layer, label, req.start_bar, req.end_bar, overrides, req.count
+            )
+        )
+
+    @router.post("/projects/{song_id}/takes/{take_id}/vocals/clear", status_code=201)
+    def clear_vocals(song_id: str, take_id: str, req: ClearRequest) -> Song:
+        return guard(lambda: vocals.clear(song_id, take_id, req.layer, req.start_bar, req.end_bar))
+
+    @router.post("/projects/{song_id}/takes/{take_id}/own-lead", status_code=201)
+    def own_lead(song_id: str, take_id: str, req: OwnLeadRequest) -> Song:
+        return guard(
+            lambda: vocals.place_lead(song_id, take_id, req.asset, req.start_bar, req.gain_db)
+        )
+
     @router.get("/projects/{song_id}/assets")
     def list_assets(song_id: str) -> list[dict[str, object]]:
         guard(lambda: store.load(song_id))
         return renderer.list_assets(song_id)
 
     @router.post("/projects/{song_id}/assets", status_code=201)
-    async def upload_asset(song_id: str, file: UploadFile = File(...)) -> dict[str, object]:  # noqa: B008
+    async def upload_asset(
+        song_id: str,
+        file: UploadFile = File(...),  # noqa: B008
+        kind: str = "tag",
+    ) -> dict[str, object]:
         guard(lambda: store.load(song_id))
         content = await file.read()
-        return guard(lambda: renderer.save_asset(song_id, file.filename or "tag.wav", content))
+        return guard(
+            lambda: renderer.save_asset(song_id, file.filename or "tag.wav", content, kind)
+        )
 
     @router.post("/projects/{song_id}/takes/{take_id}/rating")
     def rate(song_id: str, take_id: str, req: RatingRequest) -> Song:

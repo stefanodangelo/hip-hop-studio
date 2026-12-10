@@ -52,6 +52,22 @@ def repaint_audio(raw: bytes, start_s: float, end_s: float, seed: int) -> bytes:
     return buf.getvalue()
 
 
+def vocal_stem(raw: bytes, start_s: float, end_s: float, seed: int) -> bytes:
+    """What lego or extract return for a vocal track in these tests: only the new track, silent
+    outside the region, a pulsing tone inside it that does not follow the beat."""
+    data, sr = sf.read(io.BytesIO(raw), dtype="float32", always_2d=True)
+    a = int(start_s * sr)
+    b = len(data) if end_s < 0 else min(len(data), int(end_s * sr))
+    t = np.arange(b - a) / sr
+    freq = 300.0 + 40.0 * (seed % 5)
+    env = (0.5 * (1 + np.sin(2 * np.pi * 1.37 * t))) ** 2
+    out = np.zeros_like(data)
+    out[a:b] = (0.25 * env * np.sin(2 * np.pi * freq * t))[:, None]
+    buf = io.BytesIO()
+    sf.write(buf, out, sr, format="FLAC")
+    return buf.getvalue()
+
+
 def duration_of(raw: bytes) -> float:
     info = sf.info(io.BytesIO(raw))
     return info.duration
@@ -265,6 +281,13 @@ def make_acestep_app(fail_labels: tuple[str, ...] = ()) -> FastAPI:
             name = f"{task_id}.flac"
             if task == "repaint" and src_bytes:
                 state["files"][name] = repaint_audio(
+                    src_bytes,
+                    float(fields.get("repainting_start", 0)),
+                    float(fields.get("repainting_end", -1)),
+                    int(fields.get("seed", 0)),
+                )
+            elif task in ("lego", "extract") and src_bytes:
+                state["files"][name] = vocal_stem(
                     src_bytes,
                     float(fields.get("repainting_start", 0)),
                     float(fields.get("repainting_end", -1)),

@@ -1,21 +1,33 @@
-"""R1 generation: a brief becomes 1 to 4 takes, produced one at a time on the job queue."""
+"""Generation: a brief becomes 1 to 4 takes, produced one at a time on the job queue.
+
+A sketch take is a 16-bar loop sketch (R1). A song take (R2) is the whole arrangement in one
+generation, followed by CPU post-processing: grid lock to exact bars, then the split into the
+Drums + 808 and Music lanes that events are applied to."""
 
 from __future__ import annotations
 
 import logging
 import shutil
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+
+import soundfile as sf
 
 from .engine_manager import EngineManager
 from .features import unsupported
+from .gridlock import conform, estimate_grid
 from .jobs import JobSpec, JobType
 from .keycheck import compare_to_brief, estimate_key
 from .projects import NotFound, ProjectError, ProjectStore, Song, Take
-from .prompt import EnginePrompt, build_prompt
+from .prompt import EnginePrompt, bar_seconds, build_prompt
 from .queue import JobQueue, JobRecord
+from .render import write_flac
+from .stems import split_drums_music
 
 log = logging.getLogger(__name__)
 MAX_PENDING = 8
+BUSY = ("queued", "running", "processing")
 
 
 class SketchService:
@@ -26,19 +38,30 @@ class SketchService:
         self.jobs = jobs
         self.manager = manager
         self.backend = backend
+        self._post = ThreadPoolExecutor(max_workers=1, thread_name_prefix="post")
+        self._lock = threading.Lock()
 
-    def generate(self, song_id: str, count: int | None = None) -> Song:
+    def close(self) -> None:
+        self._post.shutdown(wait=False, cancel_futures=True)
+
+    # -- making takes ----------------------------------------------------------------------------
+    def generate(self, song_id: str, count: int | None = None, kind: str = "sketch") -> Song:
         song = self.store.load(song_id)
         problems = unsupported(song.brief)
+        if kind == "song":
+            if not song.arrangement.sections:
+                problems.append("Add at least one section on the Arrangement screen first.")
+            problems += song.arrangement.problems()
         if problems:
-            raise ProjectError(" ".join(problems))
-        pending = sum(t.status in ("queued", "running") for t in song.takes)
+            raise ProjectError("; ".join(problems))
+        pending = sum(t.status in BUSY for t in song.takes)
         count = count or song.brief.takes
         if not 1 <= count <= 4:
             raise ProjectError("takes per run must be 1 to 4")
         if pending + count > MAX_PENDING:
             raise ProjectError(f"{pending} takes are already waiting; wait for them to finish")
-        prompt = build_prompt(song.brief)
+        arrangement = song.arrangement if kind == "song" else None
+        prompt = build_prompt(song.brief, arrangement)
         created: list[Take] = []
 
         def add(s: Song) -> None:
@@ -53,7 +76,13 @@ class SketchService:
                     caption=prompt.caption,
                     key=prompt.key,
                     bpm=prompt.bpm,
+                    kind=kind,  # type: ignore[arg-type]
                 )
+                if arrangement:
+                    take.bars = arrangement.total_bars
+                    take.structure = [
+                        {"kind": sec.kind, "bars": sec.bars} for sec in arrangement.sections
+                    ]
                 s.takes.append(take)
                 created.append(take)
 
@@ -62,12 +91,16 @@ class SketchService:
             self._submit(song_id, take, prompt)
         return updated
 
+    def generate_song(self, song_id: str, count: int | None = None) -> Song:
+        return self.generate(song_id, count, kind="song")
+
     def _submit(self, song_id: str, take: Take, prompt: EnginePrompt) -> None:
         spec = JobSpec(
             JobType.GENERATE,
             prompt=prompt.caption,
             lyrics=prompt.lyrics,
-            duration_s=prompt.duration_s,
+            # a song take is asked for one bar more, so grid lock can trim instead of pad
+            duration_s=prompt.duration_s + (bar_seconds(prompt.bpm) if take.kind == "song" else 0),
             bpm=prompt.bpm,
             key=prompt.key,
             seed=take.seed,
@@ -107,6 +140,18 @@ class SketchService:
             )  # fmt: skip
             return
         src = Path(result.outputs[0])
+        analysis: dict[str, object] = {"notes": list(result.notes), "audio": result.audio}
+        if take.kind == "song":
+            raw = self.store.audio_dir(song_id) / f"take-{take.id}-raw{src.suffix}"
+            try:
+                raw.parent.mkdir(parents=True, exist_ok=True)
+                shutil.move(str(src), str(raw))
+            except OSError as exc:
+                self._mark(song_id, take.id, status="failed", error=f"could not save audio: {exc}")
+                return
+            self._mark(song_id, take.id, status="processing", seconds=result.seconds)
+            self._post.submit(self._postprocess, song_id, take, prompt, raw, analysis)
+            return
         dest = self.store.audio_dir(song_id) / f"take-{take.id}{src.suffix}"
         try:
             dest.parent.mkdir(parents=True, exist_ok=True)
@@ -114,11 +159,7 @@ class SketchService:
         except OSError as exc:
             self._mark(song_id, take.id, status="failed", error=f"could not save audio: {exc}")
             return
-        analysis: dict[str, object] = {"notes": list(result.notes), "audio": result.audio}
-        try:
-            analysis["key_check"] = compare_to_brief(estimate_key(dest), prompt.key)
-        except Exception as exc:  # noqa: BLE001 - the check is advisory
-            log.warning("key check failed for %s: %s", dest, exc)
+        self._key_check(analysis, dest, prompt)
         self._mark(
             song_id,
             take.id,
@@ -129,18 +170,65 @@ class SketchService:
             analysis=analysis,
         )
 
+    @staticmethod
+    def _key_check(analysis: dict[str, object], path: Path, prompt: EnginePrompt) -> None:
+        try:
+            analysis["key_check"] = compare_to_brief(estimate_key(path), prompt.key)
+        except Exception as exc:  # noqa: BLE001 - the check is advisory
+            log.warning("key check failed for %s: %s", path, exc)
+
+    # -- song takes: grid lock and lane split ------------------------------------------------------
+    def _postprocess(
+        self, song_id: str, take: Take, prompt: EnginePrompt, raw: Path, analysis: dict[str, object]
+    ) -> None:
+        try:
+            assert take.bars is not None
+            audio, sr = sf.read(str(raw), dtype="float32", always_2d=True)
+            info = estimate_grid(audio.mean(axis=1), sr, prompt.bpm)
+            locked = conform(audio, sr, info, take.bars)
+            audio_dir = self.store.audio_dir(song_id)
+            mix_path = audio_dir / f"take-{take.id}.flac"
+            write_flac(mix_path, locked, sr)
+            split = split_drums_music(locked, sr)
+            lanes = {}
+            for name, data in (("drums", split.drums), ("music", split.music)):
+                path = audio_dir / f"take-{take.id}-{name}.flac"
+                write_flac(path, data, sr)
+                lanes[name] = f"audio/{path.name}"
+            raw.unlink(missing_ok=True)
+            analysis["grid_notes"] = list(info.notes)
+            self._key_check(analysis, mix_path, prompt)
+            self._mark(
+                song_id,
+                take.id,
+                status="ok",
+                file=f"audio/{mix_path.name}",
+                duration_s=len(locked) / sr,
+                analysis=analysis,
+                grid=info.to_dict(),
+                split=split.to_dict(),
+                lanes=lanes,
+            )
+        except Exception as exc:  # noqa: BLE001
+            log.exception("post-processing failed for take %s", take.id)
+            self._mark(song_id, take.id, status="failed", error=f"post-processing failed: {exc}")
+
+    # -- housekeeping ------------------------------------------------------------------------------
     def delete_take(self, song_id: str, take_id: str) -> Song:
         removed: list[str] = []
 
         def change(s: Song) -> None:
             t = s.take(take_id)
-            if t.status in ("queued", "running"):
+            if t.status in BUSY:
                 raise ProjectError("this take is still being made")
             if t.file:
                 removed.append(t.file)
+            removed.extend((t.lanes or {}).values())
             s.takes = [x for x in s.takes if x.id != take_id]
 
         song = self.store.update(song_id, change)
         for rel in removed:
             self.store.resolve_file(song_id, rel).unlink(missing_ok=True)
+        for render in self.store.renders_dir(song_id).glob(f"{take_id}-*"):
+            render.unlink(missing_ok=True)
         return song

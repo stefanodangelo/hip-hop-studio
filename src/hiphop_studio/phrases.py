@@ -105,6 +105,20 @@ def groove_phrase(swing: int) -> str:
     return "laid-back, loose drum groove"
 
 
+# Section tags for whole-song generation. They go in the lyrics field, which is where ACE-Step
+# reads song structure; the wording after the dash steers the energy of that part.
+SECTION_TAG: dict[str, str] = {
+    "intro": "[Intro - instrumental, sparse, building]",
+    "verse": "[Verse - instrumental, steady groove, space for a rapper]",
+    "hook": "[Chorus - instrumental, full energy, big]",
+    "bridge": "[Bridge - instrumental, stripped back]",
+    "outro": "[Outro - instrumental, winding down]",
+}
+SECTION_LABELS: dict[str, str] = {
+    "intro": "Intro", "verse": "Verse", "hook": "Hook", "bridge": "Bridge", "outro": "Outro",
+}  # fmt: skip
+
+
 @dataclass(frozen=True)
 class InstrumentDef:
     label: str

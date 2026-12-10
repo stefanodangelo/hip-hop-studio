@@ -3,13 +3,13 @@ releases are refused until their release ships."""
 
 from __future__ import annotations
 
-RELEASE = "R1"
+RELEASE = "R2"
 
 FEATURES = {
     "vocals": False,  # R4
     "sample": False,  # R5
     "minimax": False,  # R6
-    "arrangement": False,  # R2
+    "arrangement": True,  # R2
     "studio": False,  # R3
 }
 

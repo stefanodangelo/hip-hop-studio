@@ -23,6 +23,20 @@ def tone(seconds: float, freq: float = 220.0, amp: float = 0.3) -> bytes:
     return buf.getvalue()
 
 
+def beat_audio(seconds: float, bpm: float = 140.0) -> bytes:
+    """A small stand-in for a generated beat: kick, hats and a chord, a little off the requested
+    tempo and starting slightly late, like real model output."""
+    from tests.synth import beat as synth_beat
+
+    real_bpm = bpm * 0.985
+    bars = int(seconds * real_bpm / 240) + 2
+    data = synth_beat(real_bpm, bars, offset=0.12, sr=SR)
+    data = data[: int(seconds * SR)]
+    buf = io.BytesIO()
+    sf.write(buf, data, SR, format="FLAC")
+    return buf.getvalue()
+
+
 def duration_of(raw: bytes) -> float:
     info = sf.info(io.BytesIO(raw))
     return info.duration
@@ -233,9 +247,8 @@ def make_acestep_app(fail_labels: tuple[str, ...] = ()) -> FastAPI:
             seconds = (
                 duration_of(src_bytes) if src_bytes else float(fields.get("audio_duration", 10))
             )
-            # make the output differ from the source so "identical" detection stays quiet
             name = f"{task_id}.flac"
-            state["files"][name] = tone(seconds, freq=330.0)
+            state["files"][name] = beat_audio(seconds, float(fields.get("bpm", 140)))
             state["tasks"][task_id] = {
                 "status": 1,
                 "result": json.dumps([{"file": f"/v1/audio?path={name}", "status": 1}]),

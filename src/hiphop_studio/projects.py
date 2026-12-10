@@ -22,6 +22,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from .arrangement import Arrangement, default_arrangement
 from .brief import Brief
 from .features import RELEASE
 
@@ -29,7 +30,8 @@ FORMAT_VERSION = 1
 ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}$")
 TAKE_ID_RE = re.compile(r"^t[0-9a-f]{8}$")
 
-TakeStatus = Literal["queued", "running", "ok", "failed"]
+TakeStatus = Literal["queued", "running", "processing", "ok", "failed"]
+TakeKind = Literal["sketch", "song"]
 Rating = Literal["keep", "discard"]
 
 
@@ -61,6 +63,12 @@ class Take(BaseModel):
     key: str = ""
     bpm: int | None = None
     analysis: dict[str, Any] | None = None  # key check, audio sanity notes
+    kind: TakeKind = "sketch"
+    bars: int | None = None  # song takes: exact length, in bars
+    structure: list[dict[str, Any]] | None = None  # song takes: the sections it was made for
+    grid: dict[str, Any] | None = None  # song takes: what grid lock found and did
+    split: dict[str, Any] | None = None  # song takes: how the lanes were made, and the leftover
+    lanes: dict[str, str] | None = None  # song takes: lane name to file, relative to the project
     rating: Rating | None = None
     created_at: str = Field(default_factory=now)
 
@@ -75,6 +83,7 @@ class Song(BaseModel):
     created_at: str = Field(default_factory=now)
     updated_at: str = Field(default_factory=now)
     brief: Brief = Field(default_factory=Brief)
+    arrangement: Arrangement = Field(default_factory=default_arrangement)
     takes: list[Take] = Field(default_factory=list)
     next_take_number: int = 1
 
@@ -107,6 +116,12 @@ class ProjectStore:
 
     def exports_dir(self, song_id: str) -> Path:
         return self.folder(song_id) / "exports"
+
+    def renders_dir(self, song_id: str) -> Path:
+        return self.folder(song_id) / "renders"
+
+    def assets_dir(self, song_id: str) -> Path:
+        return self.folder(song_id) / "assets"
 
     def resolve_file(self, song_id: str, relative: str) -> Path:
         base = self.folder(song_id).resolve()
@@ -172,13 +187,13 @@ class ProjectStore:
         """Takes left queued or running by a crash or restart can never finish: mark them failed."""
         fixed = 0
         for song in self.list():
-            stuck = [t for t in song.takes if t.status in ("queued", "running")]
+            stuck = [t for t in song.takes if t.status in ("queued", "running", "processing")]
             if not stuck:
                 continue
 
             def mark(s: Song) -> None:
                 for t in s.takes:
-                    if t.status in ("queued", "running"):
+                    if t.status in ("queued", "running", "processing"):
                         t.status, t.error = "failed", "interrupted: the app was closed"
 
             self.update(song.id, mark)

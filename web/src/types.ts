@@ -27,11 +27,44 @@ export type KeyCheck = {
   confidence: number;
 };
 
+export type Lane = "drums" | "music";
+export type EventType =
+  | "beat_stop"
+  | "drop_out"
+  | "only_808"
+  | "filter"
+  | "riser"
+  | "producer_tag"
+  | "hat_roll"
+  | "beat_switch";
+
+export type Section = { id: string; kind: string; bars: number; name: string };
+
+export type ArrEvent = {
+  id: string;
+  type: EventType;
+  bar: number;
+  beat: number;
+  length_beats: number | null;
+  length_bars: number | null;
+  direction: "in" | "out" | null;
+  cutoff_hz: number;
+  keep_808: boolean;
+  riser_kind: "riser" | "reverse_cymbal";
+  stems: Lane[];
+  asset: string | null;
+  gain_db: number;
+};
+
+export type Arrangement = { sections: Section[]; events: ArrEvent[] };
+
+export type Asset = { name: string; duration_s: number };
+
 export type Take = {
   id: string;
   number: number;
   seed: number;
-  status: "queued" | "running" | "ok" | "failed";
+  status: "queued" | "running" | "processing" | "ok" | "failed";
   file: string | null;
   error: string | null;
   seconds: number | null;
@@ -40,6 +73,12 @@ export type Take = {
   key: string;
   bpm: number | null;
   analysis: { notes?: string[]; key_check?: KeyCheck } | null;
+  kind: "sketch" | "song";
+  bars: number | null;
+  structure: { kind: string; bars: number }[] | null;
+  grid: { locked: boolean; est_bpm: number; drift_ms: number; confidence: number; notes: string[] } | null;
+  split: { method: string; leftover_pct: number } | null;
+  lanes: Record<string, string> | null;
   rating: "keep" | "discard" | null;
   created_at: string;
 };
@@ -49,6 +88,7 @@ export type Song = {
   title: string;
   updated_at: string;
   brief: Brief;
+  arrangement: Arrangement;
   takes: Take[];
 };
 
@@ -77,6 +117,13 @@ export type Meta = {
   key_roots: string[];
   presets: Record<string, Brief>;
   export_formats: string[];
+  arrangement: {
+    events: { id: EventType; label: string; lanes: Lane[]; release: string; help: string; supported: boolean }[];
+    section_kinds: Opt[];
+    lanes: { id: Lane; label: string }[];
+    templates: { id: string; label: string; arrangement: Arrangement }[];
+    stop_lengths: number[];
+  };
   engine: { name: string; ready: boolean; can_start: boolean; started_by_app: boolean };
 };
 

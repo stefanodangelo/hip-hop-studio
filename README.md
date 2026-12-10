@@ -10,8 +10,10 @@ Plan and release order (R0 to R6): see the design doc, summarised in `docs/R0.md
 
 - **R0, engine spike** (done in code, run it on your GPU): which engine runs which job, how long,
   how much VRAM. [docs/R0.md](docs/R0.md)
-- **R1, beat sketchpad** (this branch): Brief screen, phrase tables and banned-word filter, takes,
+- **R1, beat sketchpad**: Brief screen, phrase tables and banned-word filter, takes,
   player, export. [docs/R1.md](docs/R1.md)
+- **R2, arranged beat** (this branch): sections, bar events (stops, drop-out, filter, riser, tag),
+  grid lock, Drums + 808 / Music lanes, stems export. [docs/R2.md](docs/R2.md)
 
 ## Quick start
 
@@ -21,7 +23,7 @@ copy .env.example .env     # then fill in the paths
 hhs doctor
 hhs spike run --backend both          # R0
 cd web && npm install && npm run build && cd ..
-hhs serve                             # R1: open http://localhost:8100
+hhs serve                             # R2: open http://localhost:8100
 ```
 
 ## Layout

@@ -4,23 +4,29 @@ import type { Meta, Take } from "./types";
 type Props = {
   songId: string;
   take: Take;
+  version?: string;
+  stale?: boolean;
+  bpm?: number;
+  onTime?: (seconds: number | null) => void;
   formats: Meta["export_formats"];
   onRate: (rating: "keep" | "discard" | null) => void;
   onDelete: () => void;
 };
 
-export default function TakeCard({ songId, take, formats, onRate, onDelete }: Props) {
+export default function TakeCard({ songId, take, version, stale, onTime, formats, onRate, onDelete }: Props) {
   const check = take.analysis?.key_check;
   const notes = take.analysis?.notes ?? [];
-  const busy = take.status === "queued" || take.status === "running";
+  const busy = take.status === "queued" || take.status === "running" || take.status === "processing";
+  const song = take.kind === "song";
 
   return (
     <article className={`take ${take.rating ?? ""} ${take.status}`}>
       <header>
-        <strong>Take {take.number}</strong>
+        <strong>{song ? "Song take" : "Take"} {take.number}</strong>
         <span className="muted">seed {take.seed}</span>
         {take.status === "queued" && <span className="badge">Waiting</span>}
         {take.status === "running" && <span className="badge running">Making it…</span>}
+        {take.status === "processing" && <span className="badge running">Locking to the grid…</span>}
         {take.status === "failed" && <span className="badge bad">Failed</span>}
         {take.rating === "keep" && <span className="badge keep">Kept</span>}
         {take.rating === "discard" && <span className="badge">Discarded</span>}
@@ -31,12 +37,41 @@ export default function TakeCard({ songId, take, formats, onRate, onDelete }: Pr
 
       {take.status === "ok" && (
         <>
-          <audio controls preload="metadata" src={api.audioUrl(songId, take.id)} />
+          <audio
+            controls
+            preload="metadata"
+            src={api.audioUrl(songId, take.id, version)}
+            onTimeUpdate={(e) => onTime?.(e.currentTarget.currentTime)}
+            onPause={() => onTime?.(null)}
+            onEnded={() => onTime?.(null)}
+          />
           <p className="muted small">
             {take.duration_s ? `${take.duration_s.toFixed(1)} s` : ""}
             {take.seconds ? ` · made in ${Math.round(take.seconds)} s` : ""}
             {take.key ? ` · asked ${take.key}` : ""}
           </p>
+          {song && take.bars && (
+            <p className="muted small">
+              {take.bars} bars, exactly. Events are applied when you play or export.
+              {take.grid?.locked
+                ? ` Tempo ${take.grid.est_bpm.toFixed(1)} → ${take.bpm ?? ""} BPM, drift ${Math.round(take.grid.drift_ms)} ms.`
+                : ""}
+            </p>
+          )}
+          {song && take.grid && !take.grid.locked && (
+            <p className="check drift">⚠ Could not lock to the grid: {take.grid.notes.join(" ") || "no clear beat found."}</p>
+          )}
+          {song && take.grid?.locked && take.grid.notes.map((n) => (
+            <p key={n} className="check drift">
+              ⚠ {n}
+            </p>
+          ))}
+          {song && stale && (
+            <p className="check drift">
+              ⚠ The sections changed after this take was made. Events still land on their bars, but the
+              music underneath follows the old layout.
+            </p>
+          )}
           {check && (
             <p className={`check ${check.verdict}`}>
               {check.verdict === "drift" ? "⚠ " : "✓ "}
@@ -64,6 +99,11 @@ export default function TakeCard({ songId, take, formats, onRate, onDelete }: Pr
               Discard
             </button>
             <span className="spacer" />
+            {song && (
+              <a className="btn" href={api.stemsUrl(songId, take.id)} download>
+                Stems
+              </a>
+            )}
             {formats.map((f) => (
               <a key={f} className="btn" href={api.exportUrl(songId, take.id, f)} download>
                 {f.toUpperCase()}

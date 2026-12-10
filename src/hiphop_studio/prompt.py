@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+from .arrangement import Arrangement
 from .banned import filter_text, find_banned
 from .brief import Brief
 from .jobs import bar_seconds
@@ -20,6 +21,7 @@ from .phrases import (
     INSTRUMENTS,
     PRESETS,
     PRODUCTION_PHRASE,
+    SECTION_TAG,
     feel_phrase,
     groove_phrase,
     key_colour_phrase,
@@ -52,7 +54,12 @@ def instrument_phrases(brief: Brief) -> list[str]:
     return out
 
 
-def build_prompt(brief: Brief) -> EnginePrompt:
+def section_lyrics(arrangement: Arrangement) -> str:
+    return "\n\n".join(SECTION_TAG[s.kind] for s in arrangement.sections)
+
+
+def build_prompt(brief: Brief, arrangement: Arrangement | None = None) -> EnginePrompt:
+    """A sketch (16 bars) without an arrangement; the whole song, section by section, with one."""
     notes, removed = filter_text(brief.notes, brief.subgenre) if brief.notes else ("", [])
     parts = [
         GENRE_PHRASE[brief.subgenre],
@@ -67,18 +74,20 @@ def build_prompt(brief: Brief) -> EnginePrompt:
         PRODUCTION_PHRASE[brief.subgenre],
         f"repeating {brief.loop_bars}-bar loop",
         *([notes] if notes else []),
+        *(["clear song structure, energy lifts in the hook"] if arrangement else []),
         "instrumental, no vocals",
     ]
     caption = ", ".join(p for p in parts if p)
     leftover = find_banned(caption, brief.subgenre)
     if leftover:  # a table entry is wrong: fail loudly instead of sending it to the model
         raise ValueError(f"phrase tables produced banned words: {', '.join(leftover)}")
+    bars = arrangement.total_bars if arrangement else SKETCH_BARS
     return EnginePrompt(
         caption=caption,
-        lyrics=INSTRUMENTAL_LYRICS,
+        lyrics=section_lyrics(arrangement) if arrangement else INSTRUMENTAL_LYRICS,
         bpm=brief.bpm,
         key=key_for(brief),
-        duration_s=round(SKETCH_BARS * bar_seconds(brief.bpm), 2),
+        duration_s=round(bars * bar_seconds(brief.bpm), 2),
         removed=removed,
     )
 

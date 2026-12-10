@@ -33,7 +33,9 @@ def run_bench(
         batch = min(4, remaining)
         service.generate(song.id, batch)
         remaining -= batch
-        while any(t.status in ("queued", "running") for t in store.load(song.id).takes):
+        while any(
+            t.status in ("queued", "running", "processing") for t in store.load(song.id).takes
+        ):
             if time.monotonic() > deadline:
                 raise TimeoutError("bench timed out")
             time.sleep(poll_s)

@@ -1,10 +1,21 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "./api";
+import ArrangementEditor from "./Arrangement";
 import BriefForm from "./BriefForm";
 import TakeCard from "./TakeCard";
-import type { Brief, Meta, Preview, ProjectSummary, Song, Take } from "./types";
+import type { Arrangement, Asset, Brief, Meta, Preview, ProjectSummary, Song, Take } from "./types";
 
 type SaveState = "saved" | "saving" | "error";
+
+/** A short fingerprint of the events, so the player reloads the mix when they change. */
+function versionOf(a: Arrangement): string {
+  const text = JSON.stringify(a.events);
+  let h = 0;
+  for (let i = 0; i < text.length; i++) h = (h * 31 + text.charCodeAt(i)) | 0;
+  return (h >>> 0).toString(36);
+}
+
+const isBusy = (t: Take) => t.status === "queued" || t.status === "running" || t.status === "processing";
 
 export default function App() {
   const [meta, setMeta] = useState<Meta | null>(null);
@@ -18,7 +29,15 @@ export default function App() {
   const [hideDiscarded, setHideDiscarded] = useState(true);
   const [creating, setCreating] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [tab, setTab] = useState<"brief" | "arrange">("brief");
+  const [arr, setArr] = useState<Arrangement | null>(null);
+  const [assets, setAssets] = useState<Asset[]>([]);
+  const [savedVersion, setSavedVersion] = useState("0");
+  const [playhead, setPlayhead] = useState<number | null>(null);
 
+  const arrDirty = useRef(false);
+  const latestArr = useRef<{ id: string; arr: Arrangement } | null>(null);
+  const arrTimer = useRef<number | undefined>(undefined);
   const dirty = useRef(false);
   const latest = useRef<{ id: string; brief: Brief } | null>(null);
   const timer = useRef<number | undefined>(undefined);
@@ -38,6 +57,11 @@ export default function App() {
         setSong(s);
         setBrief(s.brief);
         setTakes(s.takes);
+        setArr(s.arrangement);
+        setSavedVersion(versionOf(s.arrangement));
+        setPlayhead(null);
+        api.assets(id).then(setAssets, () => setAssets([]));
+        arrDirty.current = false;
         setSave("saved");
         setMenuOpen(false);
         localStorage.setItem("hhs.last", id);
@@ -73,6 +97,44 @@ export default function App() {
     }
   }, [fail]);
 
+  const flushArr = useCallback(async () => {
+    window.clearTimeout(arrTimer.current);
+    const pending = latestArr.current;
+    if (!arrDirty.current || !pending) return;
+    arrDirty.current = false;
+    setSave("saving");
+    try {
+      const s = await api.saveArrangement(pending.id, pending.arr);
+      setSavedVersion(versionOf(s.arrangement));
+      setSave(arrDirty.current || dirty.current ? "saving" : "saved");
+    } catch (e) {
+      arrDirty.current = true;
+      setSave("error");
+      fail(e);
+      throw e;
+    }
+  }, [fail]);
+
+  const editArr = (next: Arrangement) => {
+    if (!song) return;
+    setArr(next);
+    latestArr.current = { id: song.id, arr: next };
+    arrDirty.current = true;
+    setSave("saving");
+    window.clearTimeout(arrTimer.current);
+    arrTimer.current = window.setTimeout(() => void flushArr().catch(() => undefined), 600);
+  };
+
+  const upload = async (file: File) => {
+    if (!song) return;
+    try {
+      await api.uploadAsset(song.id, file);
+      setAssets(await api.assets(song.id));
+    } catch (e) {
+      fail(e);
+    }
+  };
+
   const edit = (next: Brief) => {
     if (!song) return;
     setBrief(next);
@@ -93,7 +155,7 @@ export default function App() {
   }, [brief]);
 
   // poll while takes are being made
-  const active = takes.some((t) => t.status === "queued" || t.status === "running");
+  const active = takes.some(isBusy);
   useEffect(() => {
     if (!active || !song) return;
     const id = song.id;
@@ -102,7 +164,7 @@ export default function App() {
         .get(id)
         .then((s) => {
           setTakes(s.takes);
-          if (!s.takes.some((x) => x.status === "queued" || x.status === "running")) {
+          if (!s.takes.some(isBusy)) {
             refreshList();
             api.meta().then(setMeta).catch(() => undefined);
           }
@@ -125,9 +187,21 @@ export default function App() {
     }
   };
 
+  const generateSong = async () => {
+    if (!song || !brief) return;
+    setError(null);
+    try {
+      await Promise.all([flush(), flushArr()]);
+      const s = await api.generateSong(song.id, brief.takes);
+      setTakes(s.takes);
+    } catch (e) {
+      fail(e);
+    }
+  };
+
   const createSong = async (subgenre: string) => {
     try {
-      await flush();
+      await Promise.all([flush(), flushArr()]);
       const label = meta?.subgenres.find((s) => s.id === subgenre)?.label ?? "Beat";
       const s = await api.create(`${label} beat`, subgenre);
       await refreshList();
@@ -172,9 +246,16 @@ export default function App() {
   };
 
   const shown = useMemo(
-    () => [...takes].reverse().filter((t) => !(hideDiscarded && t.rating === "discard")),
+    () => [...takes].reverse().filter((t) => t.kind !== "song" && !(hideDiscarded && t.rating === "discard")),
     [takes, hideDiscarded],
   );
+  const songTakes = useMemo(
+    () => [...takes].reverse().filter((t) => t.kind === "song" && !(hideDiscarded && t.rating === "discard")),
+    [takes, hideDiscarded],
+  );
+  const layoutKey = (a: { kind: string; bars: number }[]) => a.map((s) => `${s.kind}:${s.bars}`).join(",");
+  const isStale = (t: Take) =>
+    !!arr && !!t.structure && layoutKey(t.structure) !== layoutKey(arr.sections);
 
   if (!meta) {
     return (
@@ -187,6 +268,31 @@ export default function App() {
 
   const engine = meta.engine;
 
+  const titleBar = song && (
+    <>
+      <div className="title">
+        <h2>{song.title}</h2>
+        <button type="button" className="link" onClick={rename}>
+          Rename
+        </button>
+        <button type="button" className="link danger" onClick={remove}>
+          Delete
+        </button>
+        <span className={`save ${save}`}>
+          {save === "saved" ? "Saved" : save === "saving" ? "Saving…" : "Not saved"}
+        </span>
+      </div>
+      <div className="tabs" role="tablist">
+        <button type="button" role="tab" aria-selected={tab === "brief"} className={tab === "brief" ? "on" : ""} onClick={() => setTab("brief")}>
+          Brief &amp; takes
+        </button>
+        <button type="button" role="tab" aria-selected={tab === "arrange"} className={tab === "arrange" ? "on" : ""} onClick={() => setTab("arrange")}>
+          Arrangement
+        </button>
+      </div>
+    </>
+  );
+
   return (
     <div className="app">
       <header className="top">
@@ -194,7 +300,7 @@ export default function App() {
           ☰
         </button>
         <h1>HipHop Studio</h1>
-        <span className="muted release">{meta.release} · beat sketchpad</span>
+        <span className="muted release">{meta.release} · {tab === "arrange" ? "arranged beat" : "beat sketchpad"}</span>
         <span className="spacer" />
         <span className={`chip ${engine.ready ? "ok" : ""}`} title="The engine starts when you make a beat">
           {engine.ready ? "● Engine running" : "○ Engine starts on demand"}
@@ -225,7 +331,7 @@ export default function App() {
               <button
                 type="button"
                 className={song?.id === p.id ? "on" : ""}
-                onClick={() => void flush().then(() => open(p.id), () => undefined)}
+                onClick={() => void Promise.all([flush(), flushArr()]).then(() => open(p.id), () => undefined)}
               >
                 <span>{p.title}</span>
                 <span className="muted small">
@@ -257,20 +363,53 @@ export default function App() {
             </button>
           </div>
         ) : (
+          tab === "arrange" && arr ? (
+            <div className="arrange">
+              {titleBar}
+              <div className="make inline">
+                <button type="button" className="primary big" onClick={() => void generateSong()} disabled={active}>
+                  {active ? "Making…" : `Make song (${brief.takes} take${brief.takes > 1 ? "s" : ""})`}
+                </button>
+                <p className="muted small">
+                  {arr.sections.reduce((n, s) => n + s.bars, 0)} bars at {brief.bpm} BPM, built from your brief and
+                  sections. Takes are locked to the bar grid, then split into Drums + 808 and Music.
+                </p>
+              </div>
+              <ArrangementEditor
+                arrangement={arr}
+                meta={meta}
+                assets={assets}
+                bpm={brief.bpm}
+                playheadBar={playhead}
+                onChange={editArr}
+                onUpload={upload}
+              />
+              <div className="takes-head" id="song-takes">
+                <h3>Song takes</h3>
+                <label className="muted small">
+                  <input type="checkbox" checked={hideDiscarded} onChange={(e) => setHideDiscarded(e.target.checked)} /> Hide
+                  discarded
+                </label>
+              </div>
+              {songTakes.length === 0 && <p className="muted">No song takes yet. Set the sections, then press “Make song”.</p>}
+              {songTakes.map((t) => (
+                <TakeCard
+                  key={t.id}
+                  songId={song.id}
+                  take={t}
+                  version={savedVersion}
+                  stale={isStale(t)}
+                  onTime={(s) => setPlayhead(s === null ? null : 1 + (s * brief.bpm) / 240)}
+                  formats={meta.export_formats}
+                  onRate={(r) => void mutate(api.rate(song.id, t.id, r))}
+                  onDelete={() => void mutate(api.deleteTake(song.id, t.id))}
+                />
+              ))}
+            </div>
+          ) : (
           <div className="cols">
             <div className="left">
-              <div className="title">
-                <h2>{song.title}</h2>
-                <button type="button" className="link" onClick={rename}>
-                  Rename
-                </button>
-                <button type="button" className="link danger" onClick={remove}>
-                  Delete
-                </button>
-                <span className={`save ${save}`}>
-                  {save === "saved" ? "Saved" : save === "saving" ? "Saving…" : "Not saved"}
-                </span>
-              </div>
+              {titleBar}
               <BriefForm brief={brief} meta={meta} onChange={edit} />
             </div>
 
@@ -316,6 +455,7 @@ export default function App() {
               ))}
             </div>
           </div>
+          )
         )}
       </main>
     </div>

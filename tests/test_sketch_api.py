@@ -59,7 +59,7 @@ def new_song(client, **kw):
 
 def test_meta_exposes_everything_the_ui_needs(client):
     m = client.get("/api/meta").json()
-    assert m["release"] == "R1" and m["features"]["vocals"] is False
+    assert m["release"] == "R2" and m["features"]["vocals"] is False
     assert {s["id"] for s in m["subgenres"]} >= {"trap", "boom_bap", "drill_uk", "lofi"}
     assert len(m["instruments"]) == 20 and m["max_instruments"] == 3
     assert m["presets"]["trap"]["bpm"] == 140 and m["presets"]["trap"]["lead"] == "bells"

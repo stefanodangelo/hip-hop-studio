@@ -5,19 +5,31 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from fastapi import APIRouter, HTTPException
-from fastapi.responses import FileResponse
+from fastapi import APIRouter, File, HTTPException, UploadFile
+from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, Field
 
+from .arrangement import (
+    EVENT_INFO,
+    LANE_LABELS,
+    LANES,
+    STOP_LENGTHS,
+    SUPPORTED_EVENTS,
+    TEMPLATES,
+    Arrangement,
+    template,
+)
 from .banned import filter_text
 from .brief import MAX_INSTRUMENTS, Brief
 from .engine_manager import EngineManager
 from .export import FORMATS, ExportUnavailable, export_take
 from .features import AVAILABLE_FROM, FEATURES, RELEASE, unsupported
-from .phrases import INSTRUMENT_GROUPS, INSTRUMENTS, PRESETS, SUBGENRE_LABELS
+from .phrases import INSTRUMENT_GROUPS, INSTRUMENTS, PRESETS, SECTION_LABELS, SUBGENRE_LABELS
 from .projects import NotFound, ProjectError, ProjectStore, Rating, Song, slugify
 from .prompt import SKETCH_BARS, build_prompt, preset_brief
+from .render import stems_zip
 from .sketch import SketchService
+from .songrender import SongRenderer
 
 OPTIONS: dict[str, list[dict[str, str]]] = {
     "feel": [
@@ -68,6 +80,7 @@ def build_router(
     store: ProjectStore, service: SketchService, manager: EngineManager, backend: str
 ) -> APIRouter:
     router = APIRouter(prefix="/api")
+    renderer = SongRenderer(store)
 
     def guard(fn):  # noqa: ANN001, ANN202 - tiny error-mapping helper
         try:
@@ -94,6 +107,19 @@ def build_router(
             "key_roots": KEY_ROOTS,
             "presets": {k: preset_brief(k).model_dump() for k in PRESETS},
             "export_formats": list(FORMATS),
+            "arrangement": {
+                "events": [
+                    {"id": k, **v, "supported": k in SUPPORTED_EVENTS}
+                    for k, v in EVENT_INFO.items()
+                ],
+                "section_kinds": [{"id": k, "label": v} for k, v in SECTION_LABELS.items()],
+                "lanes": [{"id": k, "label": LANE_LABELS[k]} for k in LANES],
+                "templates": [
+                    {"id": k, "label": v["label"], "arrangement": template(k).model_dump()}
+                    for k, v in TEMPLATES.items()
+                ],
+                "stop_lengths": list(STOP_LENGTHS),
+            },
             "engine": manager.status(backend),
         }
 
@@ -146,7 +172,7 @@ def build_router(
     def put_brief(song_id: str, brief: Brief) -> Song:
         problems = unsupported(brief)
         if problems:
-            raise HTTPException(422, " ".join(problems))
+            raise HTTPException(422, "; ".join(problems))
         return guard(lambda: store.update(song_id, lambda s: setattr(s, "brief", brief)))
 
     @router.patch("/projects/{song_id}")
@@ -162,6 +188,39 @@ def build_router(
     @router.post("/projects/{song_id}/generate", status_code=202)
     def generate(song_id: str, req: GenerateRequest | None = None) -> Song:
         return guard(lambda: service.generate(song_id, req.takes if req else None))
+
+    @router.put("/projects/{song_id}/arrangement")
+    def put_arrangement(song_id: str, arrangement: Arrangement) -> Song:
+        problems = arrangement.problems()
+        for e in arrangement.events:
+            if e.type not in SUPPORTED_EVENTS:
+                problems.append(
+                    f"{EVENT_INFO[e.type]['label']} arrives in {EVENT_INFO[e.type]['release']}."
+                )
+            if e.type == "producer_tag" and not any(
+                a["name"] == e.asset for a in renderer.list_assets(song_id)
+            ):
+                problems.append(f"the tag file {e.asset!r} has not been uploaded")
+        if problems:
+            raise HTTPException(422, "; ".join(problems))
+        return guard(
+            lambda: store.update(song_id, lambda s: setattr(s, "arrangement", arrangement))
+        )
+
+    @router.post("/projects/{song_id}/generate-song", status_code=202)
+    def generate_song(song_id: str, req: GenerateRequest | None = None) -> Song:
+        return guard(lambda: service.generate_song(song_id, req.takes if req else None))
+
+    @router.get("/projects/{song_id}/assets")
+    def list_assets(song_id: str) -> list[dict[str, object]]:
+        guard(lambda: store.load(song_id))
+        return renderer.list_assets(song_id)
+
+    @router.post("/projects/{song_id}/assets", status_code=201)
+    async def upload_asset(song_id: str, file: UploadFile = File(...)) -> dict[str, object]:  # noqa: B008
+        guard(lambda: store.load(song_id))
+        content = await file.read()
+        return guard(lambda: renderer.save_asset(song_id, file.filename or "tag.wav", content))
 
     @router.post("/projects/{song_id}/takes/{take_id}/rating")
     def rate(song_id: str, take_id: str, req: RatingRequest) -> Song:
@@ -179,6 +238,9 @@ def build_router(
         take = guard(lambda: song.take(take_id))
         if take.status != "ok" or not take.file:
             raise HTTPException(409, "this take has no audio yet")
+        if take.kind == "song":  # play and export the arranged mix, not the raw take
+            path = guard(lambda: renderer.render_path(song, take))
+            return song, take, path
         path = guard(lambda: store.resolve_file(song_id, take.file))
         if not path.is_file():
             raise HTTPException(404, "the audio file is missing from the project folder")
@@ -200,6 +262,21 @@ def build_router(
         except ExportUnavailable as exc:
             raise HTTPException(501, str(exc)) from exc
         return FileResponse(out, filename=re.sub(r"[^\w.-]", "_", out.name))
+
+    @router.get("/projects/{song_id}/takes/{take_id}/stems")
+    def stems(song_id: str, take_id: str) -> Response:
+        song = guard(lambda: store.load(song_id))
+        take = guard(lambda: song.take(take_id))
+        if take.kind != "song" or take.status != "ok":
+            raise HTTPException(409, "only finished song takes have stems")
+        rendered, sr = guard(lambda: renderer.rendered(song, take))
+        name = f"{slugify(song.title)}-take-{take.number}"
+        data = stems_zip(rendered, sr, song.model_dump_json(indent=2), name)
+        return Response(
+            data,
+            media_type="application/zip",
+            headers={"Content-Disposition": f'attachment; filename="{name}-stems.zip"'},
+        )
 
     @router.post("/engine/start")
     def engine_start() -> dict[str, Any]:

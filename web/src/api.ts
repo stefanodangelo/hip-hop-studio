@@ -1,4 +1,4 @@
-import type { Brief, Meta, Preview, ProjectSummary, Song } from "./types";
+import type { Arrangement, Asset, Brief, Meta, Preview, ProjectSummary, Song } from "./types";
 
 async function call<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(`/api${path}`, {
@@ -39,8 +39,23 @@ export const api = {
     call<Song>(`/projects/${id}/takes/${takeId}/rating`, json("POST", { rating })),
   deleteTake: (id: string, takeId: string) =>
     call<Song>(`/projects/${id}/takes/${takeId}`, json("DELETE")),
+  saveArrangement: (id: string, arrangement: Arrangement) =>
+    call<Song>(`/projects/${id}/arrangement`, json("PUT", arrangement)),
+  generateSong: (id: string, takes: number) =>
+    call<Song>(`/projects/${id}/generate-song`, json("POST", { takes })),
+  assets: (id: string) => call<Asset[]>(`/projects/${id}/assets`),
+  uploadAsset: async (id: string, file: File): Promise<Asset> => {
+    const form = new FormData();
+    form.append("file", file);
+    const res = await fetch(`/api/projects/${id}/assets`, { method: "POST", body: form });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(typeof body.detail === "string" ? body.detail : res.statusText);
+    return body as Asset;
+  },
+  stemsUrl: (id: string, takeId: string) => `/api/projects/${id}/takes/${takeId}/stems`,
   engineStop: () => call<Meta["engine"]>("/engine/stop", json("POST")),
-  audioUrl: (id: string, takeId: string) => `/api/projects/${id}/takes/${takeId}/audio`,
+  audioUrl: (id: string, takeId: string, v = "") =>
+    `/api/projects/${id}/takes/${takeId}/audio${v ? `?v=${v}` : ""}`,
   exportUrl: (id: string, takeId: string, format: string) =>
     `/api/projects/${id}/takes/${takeId}/export?format=${format}`,
 };

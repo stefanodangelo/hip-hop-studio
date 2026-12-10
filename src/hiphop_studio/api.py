@@ -92,6 +92,7 @@ def create_app(
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         yield
+        service.close()
         jobs.close()
         for proc in processes.values():
             proc.stop()

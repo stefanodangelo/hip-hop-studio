@@ -20,7 +20,7 @@ from .engine_manager import EngineManager
 from .features import unsupported
 from .gridlock import conform, estimate_grid
 from .jobs import JobSpec, JobType
-from .keycheck import compare_to_brief, estimate_key
+from .keycheck import harmony_check
 from .projects import NotFound, ProjectError, ProjectStore, Song, Take
 from .prompt import EnginePrompt, bar_seconds, build_prompt
 from .queue import JobQueue, JobRecord
@@ -196,10 +196,22 @@ class SketchService:
 
     @staticmethod
     def _key_check(analysis: dict[str, object], path: Path, prompt: EnginePrompt) -> None:
+        """Harmony Check on a whole file: sketches have no lanes, so the mix is all there is."""
         try:
-            analysis["key_check"] = compare_to_brief(estimate_key(path), prompt.key)
+            data, sr = sf.read(str(path), dtype="float32", always_2d=True)
+            analysis["key_check"] = harmony_check(data.mean(axis=1), sr, prompt.key, "mix")
         except Exception as exc:  # noqa: BLE001 - the check is advisory
             log.warning("key check failed for %s: %s", path, exc)
+
+    @staticmethod
+    def _harmony_check(
+        analysis: dict[str, object], music: np.ndarray, sr: int, prompt: EnginePrompt, lane: str
+    ) -> None:
+        """Harmony Check on the harmonic lanes only: minor against its relative major."""
+        try:
+            analysis["key_check"] = harmony_check(music.mean(axis=1), sr, prompt.key, lane)
+        except Exception as exc:  # noqa: BLE001 - the check is advisory
+            log.warning("harmony check failed: %s", exc)
 
     # -- song takes: grid lock and lane split ------------------------------------------------------
     def _postprocess(
@@ -228,7 +240,8 @@ class SketchService:
                 lanes[name] = f"audio/{path.name}"
             raw.unlink(missing_ok=True)
             analysis["grid_notes"] = list(info.notes)
-            self._key_check(analysis, mix_path, prompt)
+            harmonic = sum(parts[k] for k in parts if k in ("music", "sample"))
+            self._harmony_check(analysis, harmonic, sr, prompt, "music")
             self._mark(
                 song_id,
                 take.id,

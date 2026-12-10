@@ -1,0 +1,217 @@
+"""R1 REST routes under /api: meta and presets, preview, projects, takes, audio, export."""
+
+from __future__ import annotations
+
+import re
+from typing import Any
+
+from fastapi import APIRouter, HTTPException
+from fastapi.responses import FileResponse
+from pydantic import BaseModel, Field
+
+from .banned import filter_text
+from .brief import MAX_INSTRUMENTS, Brief
+from .engine_manager import EngineManager
+from .export import FORMATS, ExportUnavailable, export_take
+from .features import AVAILABLE_FROM, FEATURES, RELEASE, unsupported
+from .phrases import INSTRUMENT_GROUPS, INSTRUMENTS, PRESETS, SUBGENRE_LABELS
+from .projects import NotFound, ProjectError, ProjectStore, Rating, Song, slugify
+from .prompt import SKETCH_BARS, build_prompt, preset_brief
+from .sketch import SketchService
+
+OPTIONS: dict[str, list[dict[str, str]]] = {
+    "feel": [
+        {"id": "normal", "label": "Normal"},
+        {"id": "half_time", "label": "Half-time"},
+        {"id": "double_time", "label": "Double-time"},
+    ],
+    "key_colour": [
+        {"id": "dark_minor", "label": "Dark minor"},
+        {"id": "phrygian_dark", "label": "Phrygian-dark"},
+        {"id": "soulful_major", "label": "Soulful major"},
+    ],
+    "backbeat": [{"id": "clap", "label": "Clap"}, {"id": "snare", "label": "Snare"}],
+    "hats": [
+        {"id": "eighths", "label": "8ths"},
+        {"id": "sixteenths", "label": "16ths"},
+        {"id": "triplet_rolls", "label": "Triplet rolls"},
+        {"id": "drill_slides", "label": "Drill slides"},
+    ],
+    "bass808": [
+        {"id": "long", "label": "Long"},
+        {"id": "sliding", "label": "Sliding"},
+        {"id": "distorted", "label": "Distorted"},
+        {"id": "none", "label": "None (bass guitar)"},
+    ],
+}
+KEY_ROOTS = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"]
+
+
+class NewProject(BaseModel):
+    title: str = Field("", max_length=80)
+    subgenre: str = "trap"
+
+
+class Rename(BaseModel):
+    title: str = Field(min_length=1, max_length=80)
+
+
+class GenerateRequest(BaseModel):
+    takes: int | None = Field(None, ge=1, le=4)
+
+
+class RatingRequest(BaseModel):
+    rating: Rating | None = None
+
+
+def build_router(
+    store: ProjectStore, service: SketchService, manager: EngineManager, backend: str
+) -> APIRouter:
+    router = APIRouter(prefix="/api")
+
+    def guard(fn):  # noqa: ANN001, ANN202 - tiny error-mapping helper
+        try:
+            return fn()
+        except NotFound as exc:
+            raise HTTPException(404, str(exc)) from exc
+        except ProjectError as exc:
+            raise HTTPException(409, str(exc)) from exc
+
+    @router.get("/meta")
+    def meta() -> dict[str, Any]:
+        return {
+            "release": RELEASE,
+            "features": FEATURES,
+            "available_from": AVAILABLE_FROM,
+            "sketch_bars": SKETCH_BARS,
+            "max_instruments": MAX_INSTRUMENTS,
+            "subgenres": [{"id": k, "label": v} for k, v in SUBGENRE_LABELS.items()],
+            "instrument_groups": INSTRUMENT_GROUPS,
+            "instruments": [
+                {"id": k, "label": v.label, "group": v.group} for k, v in INSTRUMENTS.items()
+            ],
+            "options": OPTIONS,
+            "key_roots": KEY_ROOTS,
+            "presets": {k: preset_brief(k).model_dump() for k in PRESETS},
+            "export_formats": list(FORMATS),
+            "engine": manager.status(backend),
+        }
+
+    @router.post("/preview")
+    def preview(brief: Brief) -> dict[str, Any]:
+        """What the engine will be told, without making any audio."""
+        prompt = build_prompt(brief)
+        return {
+            "caption": prompt.caption,
+            "lyrics": prompt.lyrics,
+            "bpm": prompt.bpm,
+            "key": prompt.key,
+            "duration_s": prompt.duration_s,
+            "removed": prompt.removed,
+            "unsupported": unsupported(brief),
+        }
+
+    @router.post("/filter-text")
+    def filter_notes(payload: dict[str, str]) -> dict[str, Any]:
+        clean, removed = filter_text(payload.get("text", ""), payload.get("subgenre", "trap"))
+        return {"text": clean, "removed": removed}
+
+    @router.get("/projects")
+    def list_projects() -> list[dict[str, Any]]:
+        return [
+            {
+                "id": s.id,
+                "title": s.title,
+                "subgenre": s.brief.subgenre,
+                "updated_at": s.updated_at,
+                "takes": len(s.takes),
+                "takes_ok": sum(t.status == "ok" for t in s.takes),
+                "kept": sum(t.rating == "keep" for t in s.takes),
+            }
+            for s in store.list()
+        ]
+
+    @router.post("/projects", status_code=201)
+    def create_project(req: NewProject) -> Song:
+        if req.subgenre not in PRESETS:
+            raise HTTPException(422, f"unknown subgenre {req.subgenre!r}")
+        title = req.title.strip() or f"{SUBGENRE_LABELS[req.subgenre]} beat"
+        return store.create(title, preset_brief(req.subgenre))
+
+    @router.get("/projects/{song_id}")
+    def get_project(song_id: str) -> Song:
+        return guard(lambda: store.load(song_id))
+
+    @router.put("/projects/{song_id}/brief")
+    def put_brief(song_id: str, brief: Brief) -> Song:
+        problems = unsupported(brief)
+        if problems:
+            raise HTTPException(422, " ".join(problems))
+        return guard(lambda: store.update(song_id, lambda s: setattr(s, "brief", brief)))
+
+    @router.patch("/projects/{song_id}")
+    def rename(song_id: str, req: Rename) -> Song:
+        return guard(
+            lambda: store.update(song_id, lambda s: setattr(s, "title", req.title.strip()))
+        )
+
+    @router.delete("/projects/{song_id}", status_code=204)
+    def delete_project(song_id: str) -> None:
+        guard(lambda: store.delete(song_id))
+
+    @router.post("/projects/{song_id}/generate", status_code=202)
+    def generate(song_id: str, req: GenerateRequest | None = None) -> Song:
+        return guard(lambda: service.generate(song_id, req.takes if req else None))
+
+    @router.post("/projects/{song_id}/takes/{take_id}/rating")
+    def rate(song_id: str, take_id: str, req: RatingRequest) -> Song:
+        def change(s: Song) -> None:
+            s.take(take_id).rating = req.rating
+
+        return guard(lambda: store.update(song_id, change))
+
+    @router.delete("/projects/{song_id}/takes/{take_id}")
+    def delete_take(song_id: str, take_id: str) -> Song:
+        return guard(lambda: service.delete_take(song_id, take_id))
+
+    def _take_file(song_id: str, take_id: str):  # noqa: ANN202
+        song = guard(lambda: store.load(song_id))
+        take = guard(lambda: song.take(take_id))
+        if take.status != "ok" or not take.file:
+            raise HTTPException(409, "this take has no audio yet")
+        path = guard(lambda: store.resolve_file(song_id, take.file))
+        if not path.is_file():
+            raise HTTPException(404, "the audio file is missing from the project folder")
+        return song, take, path
+
+    @router.get("/projects/{song_id}/takes/{take_id}/audio")
+    def audio(song_id: str, take_id: str) -> FileResponse:
+        _, _, path = _take_file(song_id, take_id)
+        return FileResponse(path, media_type="audio/flac")
+
+    @router.get("/projects/{song_id}/takes/{take_id}/export")
+    def export(song_id: str, take_id: str, format: str = "wav") -> FileResponse:  # noqa: A002
+        if format not in FORMATS:
+            raise HTTPException(422, f"format must be one of {', '.join(FORMATS)}")
+        song, take, path = _take_file(song_id, take_id)
+        stem = f"{slugify(song.title)}-take-{take.number}"
+        try:
+            out = export_take(path, format, store.exports_dir(song_id), stem)
+        except ExportUnavailable as exc:
+            raise HTTPException(501, str(exc)) from exc
+        return FileResponse(out, filename=re.sub(r"[^\w.-]", "_", out.name))
+
+    @router.post("/engine/start")
+    def engine_start() -> dict[str, Any]:
+        try:
+            manager.ensure(backend)
+        except Exception as exc:  # noqa: BLE001
+            raise HTTPException(500, str(exc)) from exc
+        return manager.status(backend)
+
+    @router.post("/engine/stop")
+    def engine_stop() -> dict[str, Any]:
+        manager.stop()
+        return manager.status(backend)
+
+    return router

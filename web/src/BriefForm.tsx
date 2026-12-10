@@ -1,0 +1,226 @@
+import { Chips, Field, Seg } from "./controls";
+import type { Brief, Meta } from "./types";
+
+type Props = { brief: Brief; meta: Meta; onChange: (b: Brief) => void };
+
+export default function BriefForm({ brief, meta, onChange }: Props) {
+  const set = (patch: Partial<Brief>) => onChange({ ...brief, ...patch });
+  const o = meta.options;
+
+  const pickSubgenre = (id: string) => {
+    const preset = meta.presets[id];
+    // a new subgenre refills every style field; seed, takes and notes stay yours
+    onChange({ ...preset, seed: brief.seed, takes: brief.takes, notes: brief.notes });
+  };
+
+  const toggleHat = (id: string) => {
+    const has = brief.hats.includes(id);
+    if (has && brief.hats.length === 1) return;
+    if (!has && brief.hats.length === 2) return set({ hats: [brief.hats[1], id] });
+    set({ hats: has ? brief.hats.filter((h) => h !== id) : [...brief.hats, id] });
+  };
+
+  const toggleBass = (id: string) => {
+    if (id === "none") return set({ bass808: ["none"] });
+    const without = brief.bass808.filter((b) => b !== "none");
+    const has = without.includes(id);
+    const next = has ? without.filter((b) => b !== id) : [...without, id];
+    set({ bass808: next.length ? next : ["long"] });
+  };
+
+  const toggleInstrument = (id: string) => {
+    const has = brief.instruments.includes(id);
+    if (!has && brief.instruments.length >= meta.max_instruments) return;
+    const next = has ? brief.instruments.filter((i) => i !== id) : [...brief.instruments, id];
+    set({ instruments: next, lead: next.includes(brief.lead ?? "") ? brief.lead : (next[0] ?? null) });
+  };
+
+  const later = (feature: string) => `Arrives in ${meta.available_from[feature]}`;
+  const full = brief.instruments.length >= meta.max_instruments;
+
+  return (
+    <div className="brief">
+      <section>
+        <h3>Style</h3>
+        <Field label="Subgenre" hint="Picking one fills every field below with a working default">
+          <div className="chips">
+            {meta.subgenres.map((s) => (
+              <button
+                key={s.id}
+                type="button"
+                className={s.id === brief.subgenre ? "on" : ""}
+                aria-pressed={s.id === brief.subgenre}
+                onClick={() => pickSubgenre(s.id)}
+              >
+                {s.label}
+              </button>
+            ))}
+          </div>
+        </Field>
+        <div className="row">
+          <Field label="BPM">
+            <input
+              type="number"
+              min={60}
+              max={200}
+              value={brief.bpm}
+              onChange={(e) => set({ bpm: Math.min(200, Math.max(60, Number(e.target.value) || 60)) })}
+            />
+          </Field>
+          <Field label="Feel">
+            <Seg value={brief.feel} options={o.feel} onChange={(feel) => set({ feel })} />
+          </Field>
+        </div>
+        <Field label={`Swing ${brief.swing}%`} hint="Boom bap swings; trap and drill stay straight">
+          <input
+            type="range"
+            min={0}
+            max={65}
+            value={brief.swing}
+            onChange={(e) => set({ swing: Number(e.target.value) })}
+          />
+        </Field>
+      </section>
+
+      <section>
+        <h3>Harmony</h3>
+        <Field label="Key colour" hint="Three moods instead of a chord palette">
+          <Seg value={brief.key_colour} options={o.key_colour} onChange={(key_colour) => set({ key_colour })} />
+        </Field>
+        <Field label="Key" hint="Auto uses the usual root for the subgenre">
+          <select
+            value={brief.key_root ?? ""}
+            onChange={(e) => set({ key_root: e.target.value || null })}
+          >
+            <option value="">Auto</option>
+            {meta.key_roots.map((r) => (
+              <option key={r} value={r}>
+                {r}
+              </option>
+            ))}
+          </select>
+        </Field>
+      </section>
+
+      <section>
+        <h3>Drums and bass</h3>
+        <Field label="Backbeat">
+          <Seg value={brief.backbeat} options={o.backbeat} onChange={(backbeat) => set({ backbeat })} />
+        </Field>
+        <Field label="Hi-hats" hint="Pick one or two">
+          <Chips value={brief.hats} options={o.hats} onToggle={toggleHat} />
+        </Field>
+        <Field label="808" hint="The biggest single trap and drill identifier">
+          <Chips value={brief.bass808} options={o.bass808} onToggle={toggleBass} />
+        </Field>
+      </section>
+
+      <section>
+        <h3>Instruments</h3>
+        <p className="muted">
+          Up to {meta.max_instruments}. Tap ★ on a picked instrument to make it the lead melody.
+        </p>
+        {meta.instrument_groups.map((group) => (
+          <div key={group} className="group">
+            <div className="group-name">{group}</div>
+            <div className="chips">
+              {meta.instruments
+                .filter((i) => i.group === group)
+                .map((i) => {
+                  const picked = brief.instruments.includes(i.id);
+                  return (
+                    <span key={i.id} className={`inst ${picked ? "on" : ""}`}>
+                      <button
+                        type="button"
+                        aria-pressed={picked}
+                        disabled={!picked && full}
+                        onClick={() => toggleInstrument(i.id)}
+                      >
+                        {i.label}
+                      </button>
+                      {picked && (
+                        <button
+                          type="button"
+                          className={`star ${brief.lead === i.id ? "lead" : ""}`}
+                          aria-label={`Make ${i.label} the lead`}
+                          aria-pressed={brief.lead === i.id}
+                          onClick={() => set({ lead: i.id })}
+                        >
+                          {brief.lead === i.id ? "★" : "☆"}
+                        </button>
+                      )}
+                    </span>
+                  );
+                })}
+            </div>
+          </div>
+        ))}
+      </section>
+
+      <section>
+        <h3>Loop and takes</h3>
+        <div className="row">
+          <Field label="Loop length">
+            <Seg
+              value={brief.loop_bars}
+              options={[2, 4, 8].map((n) => ({ id: n, label: `${n} bars` }))}
+              onChange={(loop_bars) => set({ loop_bars })}
+            />
+          </Field>
+          <Field label="Takes per run">
+            <Seg
+              value={brief.takes}
+              options={[1, 2, 3, 4].map((n) => ({ id: n, label: String(n) }))}
+              onChange={(takes) => set({ takes })}
+            />
+          </Field>
+          <Field label="Seed">
+            <input
+              type="number"
+              min={0}
+              value={brief.seed}
+              onChange={(e) => set({ seed: Math.max(0, Math.floor(Number(e.target.value) || 0)) })}
+            />
+          </Field>
+        </div>
+        <Field label="Extra notes" hint="Optional. Words that pull toward kids' or game music are removed">
+          <textarea
+            rows={2}
+            maxLength={300}
+            value={brief.notes}
+            placeholder="e.g. lots of reverb on the lead"
+            onChange={(e) => set({ notes: e.target.value })}
+          />
+        </Field>
+      </section>
+
+      <section className="later">
+        <h3>Coming in later releases</h3>
+        <Field label="Sample" hint={later("sample")}>
+          <Seg
+            value="none"
+            options={[{ id: "none", label: "None" }, { id: "upload", label: "Upload" }, { id: "generate", label: "Generate" }]}
+            onChange={() => undefined}
+            disabled
+          />
+        </Field>
+        <Field label="Vocals" hint={later("vocals")}>
+          <Chips
+            value={[]}
+            options={[{ id: "lead", label: "Lead" }, { id: "adlibs", label: "Ad-libs" }, { id: "vocalisms", label: "Vocalisms" }]}
+            onToggle={() => undefined}
+            disabled
+          />
+        </Field>
+        <Field label="Engine" hint={later("minimax")}>
+          <Seg
+            value="acestep"
+            options={[{ id: "acestep", label: "ACE-Step 1.5" }, { id: "minimax", label: "MiniMax Music 3" }]}
+            onChange={() => undefined}
+            disabled
+          />
+        </Field>
+      </section>
+    </div>
+  );
+}

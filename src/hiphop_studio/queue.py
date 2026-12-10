@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import queue
 import threading
 import time
@@ -25,6 +26,10 @@ class JobRecord:
     result: JobResult | None = None
     created_at: float = field(default_factory=time.time)
     finished_at: float | None = None
+    out_dir: Path | None = None  # where this job's audio goes (default: the queue's folder)
+    before: Callable[[], None] | None = field(default=None, repr=False)  # e.g. start the engine
+    on_start: Callable[[JobRecord], None] | None = field(default=None, repr=False)
+    on_done: Callable[[JobRecord], None] | None = field(default=None, repr=False)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -57,10 +62,27 @@ class JobQueue:
         self._worker = threading.Thread(target=self._loop, name="job-queue", daemon=True)
         self._worker.start()
 
-    def submit(self, backend: str, spec: JobSpec) -> str:
+    def submit(
+        self,
+        backend: str,
+        spec: JobSpec,
+        *,
+        out_dir: Path | None = None,
+        before: Callable[[], None] | None = None,
+        on_start: Callable[[JobRecord], None] | None = None,
+        on_done: Callable[[JobRecord], None] | None = None,
+    ) -> str:
         if backend not in self._engines:
             raise KeyError(backend)
-        record = JobRecord(id=uuid.uuid4().hex[:12], backend=backend, spec=spec)
+        record = JobRecord(
+            id=uuid.uuid4().hex[:12],
+            backend=backend,
+            spec=spec,
+            out_dir=out_dir,
+            before=before,
+            on_start=on_start,
+            on_done=on_done,
+        )
         with self._lock:
             self._records[record.id] = record
         self._queue.put(record.id)
@@ -87,13 +109,36 @@ class JobQueue:
             if record is None:
                 continue
             record.status = "running"
-            result = run_job(
-                self._engines[record.backend],
-                record.spec,
-                self._out_dir / record.backend,
-                self._read_vram,
-                self._interval,
-            )
+            self._call(record.on_start, record)
+            try:
+                if record.before is not None:
+                    record.before()
+            except Exception as exc:  # noqa: BLE001 - e.g. the engine would not start
+                result = JobResult(
+                    type=record.spec.type,
+                    backend=record.backend,
+                    label=record.spec.display,
+                    status="failed",
+                    error=f"{type(exc).__name__}: {exc}",
+                )
+            else:
+                result = run_job(
+                    self._engines[record.backend],
+                    record.spec,
+                    record.out_dir or self._out_dir / record.backend,
+                    self._read_vram,
+                    self._interval,
+                )
             record.result = result
             record.finished_at = time.time()
             record.status = result.status
+            self._call(record.on_done, record)
+
+    @staticmethod
+    def _call(hook: Callable[[JobRecord], None] | None, record: JobRecord) -> None:
+        if hook is None:
+            return
+        try:
+            hook(record)
+        except Exception:  # noqa: BLE001 - a broken hook must not kill the worker thread
+            logging.getLogger(__name__).exception("job hook failed")

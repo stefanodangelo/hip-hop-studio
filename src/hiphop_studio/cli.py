@@ -11,7 +11,7 @@ from pathlib import Path
 
 import httpx
 
-from .config import Settings
+from .config import REPO_ROOT, Settings
 from .engines import AceStepEngine, ComfyClient, ComfyEngine, EngineError
 from .engines.process import ManagedProcess, acestep_process, comfy_process
 from .engines.templates import lint, load_template
@@ -178,7 +178,26 @@ def cmd_serve(s: Settings, host: str, port: int) -> int:
 
     from .api import create_app
 
+    if not (REPO_ROOT / "web" / "dist" / "index.html").is_file():
+        print("Web app not built yet: run `npm install && npm run build` in web/ (needs Node 18+).")
+    print(f"Open http://{'localhost' if host in ('127.0.0.1', '0.0.0.0') else host}:{port}")
     uvicorn.run(create_app(s), host=host, port=port)
+    return 0
+
+
+def cmd_bench(s: Settings, subgenre: str, count: int) -> int:
+    from .api import create_app
+    from .bench import run_bench
+
+    app = create_app(s)
+    try:
+        report = run_bench(
+            app.state.store, app.state.service, subgenre, count, s.data_dir / "bench"
+        )
+    finally:
+        app.state.jobs.close()
+        app.state.manager.stop()
+    print(f"\nListening sheet: {report}")
     return 0
 
 
@@ -208,7 +227,13 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--duration", type=float, default=30.0)
     run.add_argument("--no-manage", action="store_true", help="do not start or stop engines")
 
-    serve = sub.add_parser("serve", help="run the backend API")
+    sketch = sub.add_parser("sketch", help="R1 beat sketchpad tools")
+    ssub2 = sketch.add_subparsers(dest="sketch_cmd", required=True)
+    bench = ssub2.add_parser("bench", help="make N takes of a subgenre preset to listen to")
+    bench.add_argument("--subgenre", default="trap")
+    bench.add_argument("--takes", type=int, default=10)
+
+    serve = sub.add_parser("serve", help="run the app (backend and web)")
     serve.add_argument("--host", default="127.0.0.1")
     serve.add_argument("--port", type=int, default=8100)
     return p
@@ -226,6 +251,8 @@ def main(argv: list[str] | None = None) -> int:
             return cmd_comfy_lint(s, args.files, not args.no_manage)
         if args.cmd == "spike":
             return cmd_spike(s, args)
+        if args.cmd == "sketch" and args.sketch_cmd == "bench":
+            return cmd_bench(s, args.subgenre, args.takes)
         if args.cmd == "serve":
             return cmd_serve(s, args.host, args.port)
     except EngineError as exc:

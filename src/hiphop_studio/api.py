@@ -10,14 +10,19 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, HTTPException
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from .config import Settings
+from .config import REPO_ROOT, Settings
+from .engine_manager import EngineManager
 from .engines import AceStepEngine, ComfyClient, ComfyEngine, Engine
 from .engines.process import ManagedProcess, acestep_process, comfy_process
 from .jobs import JobSpec, JobType
 from .metrics import gpu_info, read_vram_used_mib
+from .projects import ProjectStore
 from .queue import JobQueue
+from .routes import build_router
+from .sketch import SketchService
 
 
 class JobRequest(BaseModel):
@@ -62,6 +67,7 @@ def create_app(
     settings: Settings,
     engines: dict[str, Engine] | None = None,
     processes: dict[str, ManagedProcess] | None = None,
+    web_dir: Path | None = None,
 ) -> FastAPI:
     if engines is None:
         engines = {
@@ -90,7 +96,16 @@ def create_app(
         for proc in processes.values():
             proc.stop()
 
-    app = FastAPI(title="HipHop Studio (R0)", lifespan=lifespan)
+    app = FastAPI(title="HipHop Studio", lifespan=lifespan)
+
+    store = ProjectStore(settings.data_dir / "projects")
+    store.recover_interrupted()
+    manager = EngineManager(settings, processes)
+    backend = settings.engine if settings.engine in engines else next(iter(engines))
+    service = SketchService(store, jobs, manager, backend)
+    app.include_router(build_router(store, service, manager, backend))
+    app.state.store, app.state.service, app.state.manager = store, service, manager
+    app.state.jobs = jobs
 
     @app.get("/health")
     def health() -> dict[str, Any]:
@@ -156,5 +171,14 @@ def create_app(
         if not runs:
             raise HTTPException(404, "no spike report yet (run `hhs spike run`)")
         return json.loads(runs[-1].read_text(encoding="utf-8"))
+
+    dist = web_dir if web_dir is not None else REPO_ROOT / "web" / "dist"
+    if (dist / "index.html").is_file():
+        app.mount("/", StaticFiles(directory=dist, html=True), name="web")
+    else:
+
+        @app.get("/", include_in_schema=False)
+        def no_web() -> dict[str, str]:
+            return {"message": "Web app not built. Run `npm install && npm run build` in web/."}
 
     return app

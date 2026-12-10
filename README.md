@@ -8,9 +8,10 @@ Plan and release order (R0 to R6): see the design doc, summarised in `docs/R0.md
 
 ## Status
 
-**R0, engine spike.** No UI yet. This release answers: which engine runs which job (generate,
-repaint, cover, lego, extract, complete, RoFormer separation), how long it takes, how much VRAM it
-uses, and which fallback paths the later releases must take.
+- **R0, engine spike** (done in code, run it on your GPU): which engine runs which job, how long,
+  how much VRAM. [docs/R0.md](docs/R0.md)
+- **R1, beat sketchpad** (this branch): Brief screen, phrase tables and banned-word filter, takes,
+  player, export. [docs/R1.md](docs/R1.md)
 
 ## Quick start
 
@@ -18,15 +19,18 @@ uses, and which fallback paths the later releases must take.
 uv sync            # or: pip install -e ".[dev]"
 copy .env.example .env     # then fill in the paths
 hhs doctor
-hhs spike run --backend both
+hhs spike run --backend both          # R0
+cd web && npm install && npm run build && cd ..
+hhs serve                             # R1: open http://localhost:8100
 ```
-
-Full runbook: [docs/R0.md](docs/R0.md).
 
 ## Layout
 
 - `src/hiphop_studio/engines/`: adapters (ComfyUI client and templates, ACE-Step REST client, process manager)
 - `src/hiphop_studio/spike.py`: the R0 spike and its decisions
-- `src/hiphop_studio/queue.py`, `api.py`: single-worker job queue and backend API (`hhs serve`)
+- `src/hiphop_studio/queue.py`, `api.py`, `routes.py`: single-worker job queue and the backend API (`hhs serve`)
+- `src/hiphop_studio/brief.py`, `phrases.py`, `banned.py`, `prompt.py`: the Brief and how it becomes a prompt
+- `src/hiphop_studio/projects.py`, `sketch.py`, `export.py`, `keycheck.py`: songs, takes, export, key check
+- `web/`: the browser app (React, Vite, TypeScript)
 - `workflows/comfy/`: ComfyUI API-format templates
 - `tests/`: run with `pytest` (uses fake engines, no GPU needed)

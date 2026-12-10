@@ -44,10 +44,14 @@ def _same(a: str, b: str) -> bool:
     return hmac.compare_digest(a.encode(), b.encode())
 
 
-def token_guard(token: str) -> Callable[[Request, Callable[[Request], Awaitable[Response]]], Awaitable[Response]]:
+def token_guard(
+    token: str,
+) -> Callable[[Request, Callable[[Request], Awaitable[Response]]], Awaitable[Response]]:
     """An http middleware function. The PC itself never needs the token."""
 
-    async def guard(request: Request, call_next: Callable[[Request], Awaitable[Response]]) -> Response:
+    async def guard(
+        request: Request, call_next: Callable[[Request], Awaitable[Response]]
+    ) -> Response:
         client = request.client.host if request.client else ""
         if client in LOOPBACK:
             return await call_next(request)
@@ -59,7 +63,9 @@ def token_guard(token: str) -> Callable[[Request, Callable[[Request], Awaitable[
                 "?" + "&".join(f"{k}={v}" for k, v in query) if query else ""
             )
             redirect = RedirectResponse(target, status_code=303)
-            redirect.set_cookie(COOKIE, token, httponly=True, samesite="lax", max_age=60 * 60 * 24 * 30)
+            redirect.set_cookie(
+                COOKIE, token, httponly=True, samesite="lax", max_age=60 * 60 * 24 * 30
+            )
             return redirect
         cookie = request.cookies.get(COOKIE)
         header = request.headers.get("x-hhs-token")

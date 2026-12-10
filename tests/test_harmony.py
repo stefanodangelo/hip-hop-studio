@@ -15,7 +15,10 @@ def test_progressions_are_ranked_for_darkness_not_smoothness():
     assert [p.dark for p in minor] == sorted((p.dark for p in minor), reverse=True)
     assert minor[0].id == "phrygian_vamp" and minor[-1].id == "pop_minor"
     assert {p.mode for p in PROGRESSIONS} == {"minor", "major"}
-    assert set(options()) == {"minor", "major"} and options()["minor"][0]["roman"] == "i - bII - i - bII"
+    assert (
+        set(options()) == {"minor", "major"}
+        and options()["minor"][0]["roman"] == "i - bII - i - bII"
+    )
 
 
 def test_chord_names_follow_the_key():
@@ -46,9 +49,12 @@ def test_the_lock_changes_the_caption_only_when_on():
     assert "chord progression" not in base
     locked = build_prompt(Brief(key_root="A", harmony={"lock": True, "progression": "andalusian"}))
     assert "chord progression Am - G - F - E, one chord per bar" in locked.caption
-    assert build_prompt(
-        Brief(key_root="A", harmony={"lock": False, "progression": "andalusian"})
-    ).caption == base
+    assert (
+        build_prompt(
+            Brief(key_root="A", harmony={"lock": False, "progression": "andalusian"})
+        ).caption
+        == base
+    )
 
 
 def test_every_progression_has_chords_in_every_key():

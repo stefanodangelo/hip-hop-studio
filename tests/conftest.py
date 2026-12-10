@@ -44,3 +44,8 @@ def ace_app():
 @pytest.fixture
 def ace_engine(ace_app, settings):
     return AceStepEngine(settings, http=TestClient(ace_app), poll_s=0.0)
+
+
+@pytest.fixture
+def minimax_settings(settings: Settings) -> Settings:
+    return dataclasses.replace(settings, minimax_api_key="test-key")

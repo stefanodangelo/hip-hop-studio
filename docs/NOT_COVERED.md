@@ -1,7 +1,7 @@
 # What is not covered yet
 
-Everything R0 to R3 does that was not proven on real hardware, was approximated, or was left out
-on purpose. Read this before trusting a result. Last updated after R3.
+Everything R0 to R6 does that was not proven on real hardware, was approximated, or was left out
+on purpose. Read this before trusting a result. Last updated after R6.
 
 ## A. Never run on the real thing
 
@@ -22,6 +22,12 @@ All engine tests use fakes (a fake ACE-Step API and a fake ComfyUI). No job has 
 | A11 | Sample mode through `complete`: whether ACE-Step's complete task keeps the sample, follows its tempo and key, and adds only drums and bass when asked for `drums` and `bass` (the class names are guesses, `HHS_ACESTEP_COMPLETE_FIELD` too) | The Drums + 808 lane is the percussive and low-end part of the completed song. If the sample has its own bass or hits, they land there as well as in the Sample lane | Build one song from a soul loop, solo the Drums + 808 lane (stems export) and listen for the sample leaking in |
 | A12 | Tempo and key detection on real records: tuned for loops with a clear pulse | Swung, live-drummer or dense samples may be read at half or double speed, or in the relative key. The screen shows the confidence and lets you correct both | Try three of your own samples. Note any where it was wrong |
 | A13 | Stretch and pitch quality: a phase vocoder written for this app, not a studio warper | Within 5% is fine on tonal loops. Beyond that, or on drum-heavy loops, hits smear. Pitch shifts of more than 4 semitones sound processed | Listen to the preview at +3 and at 98 BPM against a 90 BPM loop |
+| A14 | MiniMax API: the request and response were written from MiniMax's published reference (`POST /v1/music_generation`, model `music-3.0`, Bearer key, hex audio in `data.audio`, error codes in `base_resp`), and tested against a fake server only. Whether your key, region and account reach `api.minimax.io`, whether `is_instrumental` and the `[Inst]` tag behave, and the exact audio format returned are unconfirmed | No draft can be made if one of these differs. The app reports MiniMax's own error text on the take | Set `HHS_MINIMAX_API_KEY`, make one instrumental draft of the short layout, read the error on the take if it fails. Do not paste the key anywhere but `.env` |
+| A15 | Draft length and tempo: MiniMax sizes the song itself and has no tempo or duration field. The BPM and key go into the prompt as words. How close drafts come to your arrangement is unknown | A draft at 118 BPM is stretched 19% to 140, which smears drums; a draft of 48 bars against 32 is trimmed. The take card says both | Make three drafts and read the notes on the cards |
+| A16 | Splitting vocals out of a draft by ACE-Step `extract` on the whole song: whether the base model takes a 2 to 4 minute file, fits 12 GB, returns a stem that is part of the mix (not a regeneration), and uses the track names `vocals` and `backing_vocals` (`HHS_ACESTEP_LEAD_TRACK`, `HHS_ACESTEP_BACKING_TRACK`) | If the stem is regenerated, subtracting it leaves ghost vocals in Music and the Lead lane is wrong. The vocal match percentage is meant to show this | Make a sung draft, solo Lead, Ad-libs and Music in the stems export and listen. Send me the vocal match number with what you heard |
+| A17 | The vocal match threshold (3%) and the measure itself were set on synthetic audio. Real vocals under real beats may score very differently | A good split could be flagged, or a bad one pass | After A16, tell me the number for a split you judge good and one you judge bad |
+| A18 | Beat switch on real audio: the second generation's downbeat is placed by grid lock, which finds a steady offset. If the model's first bar starts late or with a pickup, the new beat starts slightly off the bar line, and the cut can clip a reverb tail of the old beat | The join is exact on the bar line; what sits on either side of it is the model's | Make a switch at a section start and listen across the line with A/B |
+| A19 | LAN access on Windows and on a phone: firewall prompt, the phone browser's cookie handling, audio playback over http, and whether your router isolates Wi-Fi clients | Nothing in the phone path was run on a phone | `hhs serve --lan`, open the second link on the phone, play a take |
 | A8 | Windows specifics: starting and stopping ComfyUI and ACE-Step, paths with spaces, and whether `ffmpeg` is on PATH | Without ffmpeg grid lock changes tempo by resampling, which moves pitch slightly, and MP3 export is refused | `hhs doctor` should show ffmpeg; install it if not |
 
 ## B. Approximations in what exists
@@ -54,6 +60,18 @@ All engine tests use fakes (a fake ACE-Step API and a fake ComfyUI). No job has 
 - **Levels are loudness-matched, not mixed.** Each vocal piece is matched to a fixed level (lead
   -20, ad-libs -24, vocalisms -26 dBFS RMS) before the Arrangement level sliders apply.
 
+- **A draft's lanes are a model split plus DSP** (R6): the vocals are an extracted stem taken out of
+  the draft, Drums + 808 and Music a harmonic/percussive split of the rest. Ad-libs holds *all*
+  the backing the model finds; it only becomes Vocalisms where you move it.
+- **Chord lock is a text request.** ACE-Step and MiniMax follow chord names loosely. The Harmony
+  Check, not the lock, tells you what you got. Nothing checks that the chords played are the ones
+  named.
+- **Harmony Check scores a relative pair, not every key.** It can say "leans to the relative major"
+  but a song in a different key altogether is only caught by the general key estimate shown with it.
+- **A beat switch has two beats and one set of sections.** Vocal plans, the sample and added
+  instruments are not carried across it. A second switch replaces everything after its bar.
+- **Every MiniMax draft is a paid request**, and a draft with a bad split cannot be retried
+  without paying again, so check the vocal match before making more.
 - **Sample mode keeps Music empty.** The sample and the instruments you add have their own lanes, and
   the Drums + 808 lane is a DSP split of the completed song, so it can carry some of the sample.
 - **Instruments have no lane level slider until a take has them**, and an added instrument is matched
@@ -72,14 +90,18 @@ All engine tests use fakes (a fake ACE-Step API and a fake ComfyUI). No job has 
 | Clean: remove the sample's vocals, or keep one vocal phrase for chops | Not built. Only "without drums" (a filter) exists. Vocal removal needs a separation model |
 | Extra instruments built together with the sample (the Brief's 0 to 2 extras) | Not built. Sample mode clears the Brief instruments; add them per section with "Add an instrument here" |
 | Per-section flips (reverse only in the bridge, say) | Not built. One flip for the whole song; chop varies by section |
-| Beat switch as an Arrangement event (new tempo or key mid-song) | R6 |
-| MiniMax whole-song drafts and their split into lanes | R6 |
-| Harmony lock, Harmony Check rework, LAN access from a phone | R6 |
+| Beat switch as a drawable Arrangement event | Not scheduled. It is a Studio action because it is a new generation; the event type points there |
+| More than one switch kept as separate beats, vocals carried across a switch | Not scheduled. A switch replaces everything after its bar |
+| A trained karaoke or vocal-separation model for drafts | Not built. Drafts use ACE-Step `extract`; the command-line separators (Demucs and others) are not wired in |
+| MiniMax cover and lyrics-writing endpoints | Not built. Only whole-song drafts |
+| Streaming or a progress bar for a draft | Not built. The take shows "Making it" until MiniMax answers |
+| A password login for phone access | Not built. A token in the link and a cookie |
 | Cover (same notes, new sound) in the Studio | Not scheduled. "Describe it" repaints only |
 
 ## D. Testing gaps
 
-- No test has touched a GPU or a real model. 268 automated tests use fakes and synthetic audio.
+- No test has touched a GPU, a real model or the real MiniMax API. The automated tests use fakes and
+  synthetic audio.
 - The browser smoke runs (real Chromium against the fake engines) were run by hand. They are now kept
   in `scripts/ui/` and are not part of `pytest`. The R1 smoke script was not kept in sync with the
   new tabs.
@@ -92,3 +114,5 @@ All engine tests use fakes (a fake ACE-Step API and a fake ComfyUI). No job has 
 1. A1 and A2: run the spike and send `report.md`. Everything else depends on it.
 2. A4 to A6: make one song take, edit eight bars, and tell me what you hear.
 3. A8: confirm `ffmpeg` is on PATH.
+4. R6: A14 (one instrumental MiniMax draft), then A16 and A17 (one sung draft, listen to the lanes), then
+   A18 (one beat switch at a section start) and A19 (the phone link).

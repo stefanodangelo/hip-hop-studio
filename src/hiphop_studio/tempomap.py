@@ -57,7 +57,7 @@ class TempoMap:
         """Seconds from the start of the song to the start of the 1-based bar (bars + 1 = end)."""
         bar = max(1, min(bar, self.bars + 1))
         total, cursor = 0.0, 1
-        for first, t in self.changes[1:] + ((self.bars + 1, 0.0),):
+        for first, _t in self.changes[1:] + ((self.bars + 1, 0.0),):
             stop = min(first, bar)
             total += (stop - cursor) * 240.0 / self.bpm_at(cursor)
             cursor = stop

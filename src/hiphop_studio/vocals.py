@@ -309,6 +309,58 @@ class VocalService:
             raise ProjectError(f"clear failed: {exc}") from None
         return self.store.load(song_id)
 
+    def move(
+        self,
+        song_id: str,
+        take_id: str,
+        from_layer: str,
+        to_layer: str,
+        start_bar: int,
+        end_bar: int,
+    ) -> Song:
+        """Move what one vocal lane holds in some bars to another vocal lane, no AI. This is how
+        backing from a MiniMax draft goes from Ad-libs to Vocalisms bar by bar."""
+        song = self.store.load(song_id)
+        parent = self.studio._base_take(song, take_id)
+        assert parent.bars
+        for layer in (from_layer, to_layer):
+            if layer not in VOCAL_LANES:
+                raise ProjectError("vocals move between Lead, Ad-libs and Vocalisms")
+        if from_layer == to_layer:
+            raise ProjectError("pick two different vocal lanes")
+        if from_layer not in (parent.lanes or {}):
+            raise ProjectError(f"this take has no {LANE_LABELS[from_layer]} to move")
+        region = Region(start_bar, end_bar)
+        try:
+            region.check(parent.bars)
+        except ValueError as exc:
+            raise ProjectError(str(exc)) from None
+        edit = {
+            "kind": "move", "preset": "move_vocals",
+            "label": f"Move {LANE_LABELS[from_layer]} to {LANE_LABELS[to_layer]}",
+            "start_bar": start_bar, "end_bar": end_bar, "lanes": [from_layer, to_layer],
+            "prompt": "", "removed": [],
+        }  # fmt: skip
+        updated, [take] = self.studio._new_takes(song_id, parent, 1, edit, "processing")
+        try:
+            lanes, sr = self.studio._lane_audio(song_id, parent)
+            n = len(lanes["drums"])
+            s, e = bar_sample(start_bar, n, parent.tempo), bar_sample(end_bar + 1, n, parent.tempo)
+            src = lanes[from_layer]
+            dst = lanes.get(to_layer, np.zeros_like(src)).copy()
+            piece = src[s:e].copy()
+            k = min(len(piece) // 2, max(1, int(sr * 0.012)))  # 12 ms edges, so no clicks
+            piece[:k] *= np.linspace(0.0, 1.0, k, dtype="float32")[:, None]
+            piece[-k:] *= np.linspace(1.0, 0.0, k, dtype="float32")[:, None]
+            dst[s:e] += piece
+            lanes[to_layer] = dst
+            lanes[from_layer] = splice(src, np.zeros_like(src), 0, s, e, sr)
+            self.studio._save(song_id, take, lanes, sr, {"edit": {}, "notes": []})
+        except Exception as exc:  # noqa: BLE001
+            self.base._mark(song_id, take.id, status="failed", error=f"move failed: {exc}")
+            raise ProjectError(f"move failed: {exc}") from None
+        return self.store.load(song_id)
+
     def place_lead(
         self, song_id: str, take_id: str, asset: str, start_bar: int, gain_db: float
     ) -> Song:

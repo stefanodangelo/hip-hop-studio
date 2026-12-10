@@ -191,8 +191,12 @@ def cmd_serve(s: Settings, host: str, port: int, lan: bool = False) -> int:
         if ip:
             print(f"On your phone (same Wi-Fi):  http://{ip}:{port}/?token={s.access_token}")
         else:
-            print(f"No network address found. Use http://<this PC's address>:{port}/?token={s.access_token}")
-        print("Windows may ask to allow Python through the firewall: allow it for private networks only.")
+            print(
+                f"No network address found. Use http://<this PC's address>:{port}/?token={s.access_token}"
+            )
+        print(
+            "Windows may ask to allow Python through the firewall: allow it for private networks only."
+        )
     else:
         print(f"Open http://{'localhost' if host in ('127.0.0.1', '0.0.0.0') else host}:{port}")
     uvicorn.run(create_app(s), host=host, port=port)

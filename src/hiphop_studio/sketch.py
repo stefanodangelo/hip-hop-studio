@@ -43,6 +43,7 @@ class SketchService:
         self._post = ThreadPoolExecutor(max_workers=1, thread_name_prefix="post")
         self._lock = threading.Lock()
         self.sample: Any = None  # the SampleService, set by it when the app starts
+        self.draft: Any = None  # the DraftService (MiniMax drafts), set by it when the app starts
 
     def close(self) -> None:
         self._post.shutdown(wait=False, cancel_futures=True)
@@ -63,6 +64,8 @@ class SketchService:
                     "Sample mode builds songs: use Make song on the Arrangement tab, "
                     "or clear the sample on the Sample tab"
                 )
+        if kind == "song" and self.draft and self.draft.active(song):
+            problems += self.draft.check(song)
         if problems:
             raise ProjectError("; ".join(problems))
         pending = sum(t.status in BUSY for t in song.takes)
@@ -73,6 +76,7 @@ class SketchService:
             raise ProjectError(f"{pending} takes are already waiting; wait for them to finish")
         arrangement = song.arrangement if kind == "song" else None
         prompt = build_prompt(song.brief, arrangement)
+        drafting = bool(kind == "song" and self.draft and self.draft.active(song))
         created: list[Take] = []
 
         def add(s: Song) -> None:
@@ -83,7 +87,7 @@ class SketchService:
                     id=f"t{number:08x}",
                     number=number,
                     seed=s.brief.seed + number - 1,
-                    engine=self.backend,
+                    engine=self.draft.engine if drafting else self.backend,
                     caption=prompt.caption,
                     key=prompt.key,
                     bpm=prompt.bpm,
@@ -113,14 +117,17 @@ class SketchService:
             except Exception as exc:  # noqa: BLE001
                 self._mark(song_id, take.id, status="failed", error=f"sample: {exc}")
                 return
+        elif self.draft and take.engine == self.draft.engine:
+            spec = self.draft.job_spec(song, take, prompt)
         else:
             spec = self._generate_spec(song_id, take, prompt)
         tmp = self.store.audio_dir(song_id) / "_tmp"
+        remote = bool(self.draft and take.engine == self.draft.engine)  # MiniMax runs in the cloud
         self.jobs.submit(
-            self.backend,
+            take.engine if remote and take.engine else self.backend,
             spec,
             out_dir=tmp,
-            before=lambda: self.manager.ensure(self.backend),
+            before=(lambda: None) if remote else (lambda: self.manager.ensure(self.backend)),
             on_start=lambda _r: self._mark(song_id, take.id, status="running"),
             on_done=lambda r: self._finish(song_id, take, prompt, r),
         )
@@ -225,9 +232,20 @@ class SketchService:
             audio_dir = self.store.audio_dir(song_id)
             mix_path = audio_dir / f"take-{take.id}.flac"
             write_flac(mix_path, locked, sr)
-            split = split_drums_music(locked, sr)
-            parts = {"drums": split.drums, "music": split.music}
             song = self.store.load(song_id)
+            if self.draft and take.engine == self.draft.engine:
+                raw_s = len(audio) / sr
+                analysis["draft_notes"] = self.draft.notes(
+                    raw_s, info.est_bpm, take.bars, prompt.bpm
+                )
+                self._mark(song_id, take.id, status="processing")  # the split can take a while
+                parts, split_dict = self.draft.lanes(song_id, take, locked, sr, song)
+                locked = np.clip(sum(parts.values()), -1.0, 1.0).astype("float32")
+                write_flac(mix_path, locked, sr)
+            else:
+                split = split_drums_music(locked, sr)
+                parts = {"drums": split.drums, "music": split.music}
+                split_dict = split.to_dict()
             if self.sample and self.sample.active(song):
                 parts, sample_info = self.sample.lanes(song_id, take, locked, sr, split)
                 analysis["sample"] = sample_info
@@ -250,7 +268,7 @@ class SketchService:
                 duration_s=len(locked) / sr,
                 analysis=analysis,
                 grid=info.to_dict(),
-                split=split.to_dict(),
+                split=split_dict,
                 lanes=lanes,
             )
         except Exception as exc:  # noqa: BLE001

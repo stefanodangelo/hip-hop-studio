@@ -1,3 +1,4 @@
+import { barAtS } from "./tempo";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "./api";
 import ArrangementEditor from "./Arrangement";
@@ -467,7 +468,7 @@ export default function App() {
                   take={t}
                   version={savedVersion}
                   stale={isStale(t)}
-                  onTime={(s) => setPlayhead(s === null ? null : 1 + (s * brief.bpm) / 240)}
+                  onTime={(s) => setPlayhead(s === null ? null : barAtS(t.tempo_map, t.bpm ?? brief.bpm, s))}
                   formats={meta.export_formats}
                   onRate={(r) => void mutate(api.rate(song.id, t.id, r))}
                   onDelete={() => void mutate(api.deleteTake(song.id, t.id))}

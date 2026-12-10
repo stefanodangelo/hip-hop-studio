@@ -10,7 +10,7 @@ export default function BriefForm({ brief, meta, onChange }: Props) {
   const pickSubgenre = (id: string) => {
     const preset = meta.presets[id];
     // a new subgenre refills every style field; seed, takes and notes stay yours
-    onChange({ ...preset, seed: brief.seed, takes: brief.takes, notes: brief.notes });
+    onChange({ ...preset, seed: brief.seed, takes: brief.takes, notes: brief.notes, engine: brief.engine });
   };
 
   const toggleHat = (id: string) => {
@@ -36,7 +36,17 @@ export default function BriefForm({ brief, meta, onChange }: Props) {
   };
 
   const locked = brief.sample.mode !== "none";
-  const later = (feature: string) => `Arrives in ${meta.available_from[feature]}`;
+  const mode = brief.key_colour === "soulful_major" ? "major" : "minor";
+  const progressions = meta.harmony[mode];
+  const pickColour = (key_colour: string) => {
+    const next = key_colour === "soulful_major" ? "major" : "minor";
+    // a progression belongs to one mode: moving to the other mode lets go of the lock
+    const keep = meta.harmony[next].some((p) => p.id === brief.harmony.progression);
+    set({ key_colour, harmony: keep ? brief.harmony : { lock: false, progression: null } });
+  };
+  const toggleLock = (on: boolean) =>
+    set({ harmony: { lock: on, progression: brief.harmony.progression ?? (on ? progressions[0].id : null) } });
+  const minimax = brief.engine === "minimax";
   const full = brief.instruments.length >= meta.max_instruments;
 
   return (
@@ -93,7 +103,7 @@ export default function BriefForm({ brief, meta, onChange }: Props) {
       <section>
         <h3>Harmony</h3>
         <Field label="Key colour" hint="Three moods instead of a chord palette">
-          <Seg value={brief.key_colour} options={o.key_colour} disabled={locked} onChange={(key_colour) => set({ key_colour })} />
+          <Seg value={brief.key_colour} options={o.key_colour} disabled={locked} onChange={pickColour} />
         </Field>
         <Field label="Key" hint="Auto uses the usual root for the subgenre">
           <select
@@ -109,6 +119,39 @@ export default function BriefForm({ brief, meta, onChange }: Props) {
             ))}
           </select>
         </Field>
+        {!locked && (
+          <Field label="Chord lock" hint="Optional. Names the chords in the prompt for the whole song. Darkest first">
+            <label className="check-row">
+              <input
+                type="checkbox"
+                checked={brief.harmony.lock}
+                onChange={(e) => toggleLock(e.target.checked)}
+              />{" "}
+              Lock the progression
+            </label>
+            {brief.harmony.lock && (
+              <div className="chips">
+                {progressions.map((p) => (
+                  <button
+                    key={p.id}
+                    type="button"
+                    aria-pressed={brief.harmony.progression === p.id}
+                    className={brief.harmony.progression === p.id ? "on" : ""}
+                    title={p.label}
+                    onClick={() => set({ harmony: { lock: true, progression: p.id } })}
+                  >
+                    {p.roman}
+                  </button>
+                ))}
+              </div>
+            )}
+            {brief.harmony.lock && (
+              <p className="muted small">
+                {progressions.find((p) => p.id === brief.harmony.progression)?.label}. The model only follows chord names loosely: the Harmony Check on each take says whether it stayed {mode}.
+              </p>
+            )}
+          </Field>
+        )}
       </section>
 
       <section>
@@ -238,16 +281,37 @@ export default function BriefForm({ brief, meta, onChange }: Props) {
         )}
       </section>
 
-      <section className="later">
-        <h3>Coming in later releases</h3>
-        <Field label="Engine" hint={later("minimax")}>
+      <section>
+        <h3>Engine</h3>
+        <Field
+          label="Make song engine"
+          hint="Sketches and every edit always run on ACE-Step. MiniMax only drafts whole songs"
+        >
           <Seg
-            value="acestep"
-            options={[{ id: "acestep", label: "ACE-Step 1.5" }, { id: "minimax", label: "MiniMax Music 3" }]}
-            onChange={() => undefined}
-            disabled
+            value={brief.engine}
+            options={[
+              { id: "acestep", label: "ACE-Step 1.5" },
+              {
+                id: "minimax",
+                label: "MiniMax Music 3",
+                disabled: locked || !meta.minimax.ready,
+                title: locked ? "Sample mode builds with ACE-Step only" : meta.minimax.why || undefined,
+              },
+            ]}
+            onChange={(engine) => set({ engine })}
           />
         </Field>
+        {!meta.minimax.ready && <p className="hint">MiniMax is off: {meta.minimax.why}.</p>}
+        {minimax && brief.vocals.layers.length > 0 && !meta.minimax.can_split_vocals && (
+          <p className="hint warn">
+            A draft with vocals is split with the ACE-Step base model, which is not set up. Clear the lead lyrics for an instrumental draft.
+          </p>
+        )}
+        {minimax && (
+          <p className="muted small">
+            A draft opens as Drums, Music, Lead and Ad-libs lanes. Its length and tempo follow MiniMax, so the app fits it to your arrangement and says what it had to trim or stretch.
+          </p>
+        )}
       </section>
     </div>
   );

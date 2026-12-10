@@ -27,6 +27,7 @@ from .config import Settings
 from .engine_manager import EngineManager
 from .export import FORMATS, ExportUnavailable, export_take
 from .features import AVAILABLE_FROM, FEATURES, RELEASE, unsupported
+from .harmony import options as harmony_options
 from .keycheck import NOTES
 from .phrases import (
     ADLIB_DELIVERY,
@@ -124,6 +125,13 @@ class ClearRequest(BaseModel):
     end_bar: int = Field(ge=1, le=128)
 
 
+class MoveRequest(BaseModel):
+    from_lane: str
+    to_lane: str
+    start_bar: int = Field(ge=1, le=128)
+    end_bar: int = Field(ge=1, le=128)
+
+
 class OwnLeadRequest(BaseModel):
     asset: str
     start_bar: int = Field(1, ge=1, le=128)
@@ -190,6 +198,13 @@ def build_router(
             "key_roots": KEY_ROOTS,
             "presets": {k: preset_brief(k).model_dump() for k in PRESETS},
             "export_formats": list(FORMATS),
+            "harmony": harmony_options(),
+            "minimax": {
+                "ready": bool(settings.minimax_api_key),
+                "model": settings.minimax_model,
+                "why": "" if settings.minimax_api_key else "set HHS_MINIMAX_API_KEY in .env",
+                "can_split_vocals": bool(settings.acestep_base_model),
+            },
             "sample": {
                 "available": FEATURES["sample"],
                 "can_build": sample_ready(settings, backend)[0],
@@ -401,6 +416,14 @@ def build_router(
     @router.post("/projects/{song_id}/takes/{take_id}/vocals/clear", status_code=201)
     def clear_vocals(song_id: str, take_id: str, req: ClearRequest) -> Song:
         return guard(lambda: vocals.clear(song_id, take_id, req.layer, req.start_bar, req.end_bar))
+
+    @router.post("/projects/{song_id}/takes/{take_id}/vocals/move", status_code=201)
+    def move_vocals(song_id: str, take_id: str, req: MoveRequest) -> Song:
+        return guard(
+            lambda: vocals.move(
+                song_id, take_id, req.from_lane, req.to_lane, req.start_bar, req.end_bar
+            )
+        )
 
     @router.post("/projects/{song_id}/takes/{take_id}/own-lead", status_code=201)
     def own_lead(song_id: str, take_id: str, req: OwnLeadRequest) -> Song:

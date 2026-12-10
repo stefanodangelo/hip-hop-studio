@@ -13,6 +13,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+from .access import token_guard
 from .config import REPO_ROOT, Settings
 from .engine_manager import EngineManager
 from .engines import AceStepEngine, ComfyClient, ComfyEngine, Engine
@@ -104,6 +105,8 @@ def create_app(
             proc.stop()
 
     app = FastAPI(title="HipHop Studio", lifespan=lifespan)
+    if settings.access_token:
+        app.middleware("http")(token_guard(settings.access_token))
 
     store = ProjectStore(settings.data_dir / "projects")
     store.recover_interrupted()

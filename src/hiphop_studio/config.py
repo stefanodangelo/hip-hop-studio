@@ -84,6 +84,12 @@ class Settings:
     startup_timeout_s: float = 300.0
     vram_poll_s: float = 0.5
     gpu_index: int = 0
+    access_token: str | None = None  # required from other devices when serving on the LAN
+    # MiniMax Music 3 (R6): optional whole-song drafts. The key is read from the environment only.
+    minimax_api_key: str | None = None
+    minimax_url: str = "https://api.minimax.io"
+    minimax_model: str = "music-3.0"
+    minimax_timeout_s: float = 600.0
 
     @property
     def comfy_url(self) -> str:
@@ -153,4 +159,9 @@ class Settings:
             startup_timeout_s=_number(get("STARTUP_TIMEOUT_S"), d.startup_timeout_s),
             vram_poll_s=_number(get("VRAM_POLL_S"), d.vram_poll_s),
             gpu_index=int(_number(get("GPU_INDEX"), d.gpu_index)),
+            access_token=get("ACCESS_TOKEN") or None,
+            minimax_api_key=get("MINIMAX_API_KEY") or None,
+            minimax_url=(get("MINIMAX_URL") or d.minimax_url).rstrip("/"),
+            minimax_model=get("MINIMAX_MODEL") or d.minimax_model,
+            minimax_timeout_s=_number(get("MINIMAX_TIMEOUT_S"), d.minimax_timeout_s),
         )

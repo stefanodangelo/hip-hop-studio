@@ -24,7 +24,7 @@ with sync_playwright() as p:
     )
 
     pg.get_by_role("button", name="Edit", exact=True).click()
-    pg.get_by_text("Version to edit").first.wait_for()
+    pg.get_by_text("Select bars").first.wait_for()
     # Edit is its own screen: Arrange is not on it
     assert pg.locator("#step-arrange").count() == 0
     pg.screenshot(path="/tmp/s1_studio.png", full_page=True)
@@ -67,46 +67,25 @@ with sync_playwright() as p:
     )
     pg.get_by_role("button", name="Harder drums", exact=True).click()
     assert "Will change bars 13–20" in pg.locator("[aria-live=polite]").inner_text()
-    pg.get_by_role("radio", name="2", exact=True).click()
-    pg.get_by_role("button", name="Make 2 versions").click()
-    pg.get_by_text("Repainting…").first.wait_for(timeout=20000) if pg.get_by_text(
-        "Repainting…"
-    ).count() else None
+    assert pg.get_by_role("radio", name="2", exact=True).count() == 0  # one result, no versions to pick
+
+    # edits apply in place: the player switches to the edited song when it is done
+    src = lambda: pg.evaluate("document.querySelector('.transport audio').src")
+    steps = lambda: pg.locator(".history > span").count()
+    before = src()
+    pg.get_by_role("button", name="Apply", exact=True).click()
     pg.wait_for_function(
-        "document.querySelectorAll('.studio article.take .actions').length === 2", timeout=120000
+        "document.querySelector('.history').innerText.includes('Harder drums')", timeout=120000
     )
-    txt = pg.locator(".studio article.take").first.inner_text()
-    assert "Harder drums" in txt and "bars 13–20" in txt, txt
-    assert pg.locator(".ab audio").count() == 2
-    pg.screenshot(path="/tmp/s2_candidates.png", full_page=True)
+    assert pg.locator(".pending").count() == 0
+    after = src()
+    assert after != before
+    pg.screenshot(path="/tmp/s2_applied.png", full_page=True)
 
-    # A/B: play, switch, positions stay together, loop stays inside the selection
-    pg.get_by_role("button", name="Play selection").click()
-    pg.wait_for_timeout(1500)
-    pg.get_by_role(
-        "radio", name=lambda n: n.startswith("A ·") if callable(n) else False
-    ) if False else None
-    pg.locator(".ab .seg button").first.click()
-    t_a = pg.evaluate("document.querySelectorAll('.ab audio')[0].currentTime")
-    t_b = pg.evaluate("document.querySelectorAll('.ab audio')[1].currentTime")
-    assert abs(t_a - t_b) < 0.3 and t_a > 0, (t_a, t_b)
-    pg.wait_for_timeout(300)
+    # the edited song differs from the original only in the selection
     barS = 240 / 140
-    assert (
-        pg.evaluate("document.querySelectorAll('.ab audio')[0].currentTime") >= 11 * barS - 0.2
-    )  # starts one bar before bar 13
-    pg.get_by_role("button", name="Pause").click()
-
-    # keep one, discard the other
-    pg.get_by_role("button", name="Keep", exact=True).first.click()
-    pg.get_by_role("button", name="Discard", exact=True).first.click()
-    pg.wait_for_timeout(500)
-    assert pg.locator(".studio article.take").count() == 1  # the discarded one is hidden
-
-    # both audio files are real and differ from the parent only in the selection
-    ids = pg.evaluate("[...document.querySelectorAll('.ab audio')].map(a => a.src)")
-    A, sr = sf.read(io.BytesIO(pg.request.get(ids[0]).body()), always_2d=True)
-    B, _ = sf.read(io.BytesIO(pg.request.get(ids[1]).body()), always_2d=True)
+    A, sr = sf.read(io.BytesIO(pg.request.get(before).body()), always_2d=True)
+    B, _ = sf.read(io.BytesIO(pg.request.get(after).body()), always_2d=True)
     s, e = int(12 * barS * sr), int(20 * barS * sr)
 
     # loudness normalisation moves everything a little, so compare shape: correlation outside vs inside
@@ -117,19 +96,17 @@ with sync_playwright() as p:
     inside = corr(A[s + 4800 : e - 4800], B[s + 4800 : e - 4800])
     assert outside > 0.98 and inside < 0.9, (outside, inside)
 
-    # edit this one: history grows, undo goes back
-    pg.get_by_role("button", name="Edit this one").click()
-    assert "Harder drums" in pg.locator(".history").inner_text()
+    # a second edit stacks on the first, and Undo takes it back
     pg.get_by_role("button", name="Add hi-hat rolls").click()
     assert "Will change bar 20" in pg.locator("[aria-live=polite]").inner_text()
-    pg.get_by_role("radio", name="1", exact=True).click()
-    pg.get_by_role("button", name="Make 1 version").click()
-    pg.wait_for_function(
-        "document.querySelectorAll('.studio article.take .actions').length === 1", timeout=120000
-    )
-    assert "hi-hat rolls" in pg.locator(".studio article.take").first.inner_text()
-    pg.get_by_role("button", name="Undo").click()
-    assert pg.locator("select[aria-label='Version to edit']").input_value() != ""
+    n = steps()
+    pg.get_by_role("button", name="Apply", exact=True).click()
+    pg.wait_for_function(f"document.querySelectorAll('.history > span').length === {n + 1}", timeout=120000)
+    pg.once("dialog", lambda d: d.accept())
+    pg.get_by_role("button", name="Undo", exact=False).click()
+    pg.wait_for_function(f"document.querySelectorAll('.history > span').length === {n}", timeout=20000)
+    assert src() == after
+    assert "Harder drums" in pg.locator(".history").inner_text()
 
     # fill into the next section: bar before the selected one
     pg.get_by_role("button", name="Select hook, bars 13 to 20").click()
@@ -148,12 +125,10 @@ with sync_playwright() as p:
     # copy from another section (no AI)
     pg.get_by_role("button", name="Copy from another section").click()
     pg.get_by_label("Copy from bar", exact=True).fill("13")
-    n_before = pg.locator("select[aria-label='Version to edit'] option").count()
+    n = steps()
     pg.get_by_role("button", name="Copy now").click()
     pg.get_by_text("Copied bars 13–16 to bars 5–8").wait_for()
-    pg.wait_for_function(
-        f"document.querySelectorAll(\"select[aria-label='Version to edit'] option\").length === {n_before + 1}"
-    )
+    pg.wait_for_function(f"document.querySelectorAll('.history > span').length === {n + 1}")
 
     # strip to 808: adds an arrangement event
     pg.get_by_role("button", name="Strip to 808").click()
@@ -161,6 +136,9 @@ with sync_playwright() as p:
     pg.wait_for_timeout(1000)
     pg.get_by_role("button", name="Arrange", exact=True).click()
     assert pg.get_by_role("button", name="808 only · 4 bars at bar 5").count() >= 1
+    # Arrange lists each song once: the three song takes, the edited one as it is after the edits
+    cards = pg.locator("#step-arrange article.take")
+    assert cards.count() == 3, cards.count()
 
     # unavailable preset is disabled with a reason
     pg.get_by_role("button", name="Edit", exact=True).click()
@@ -173,8 +151,7 @@ with sync_playwright() as p:
     pg.get_by_label("Describe the change", exact=True).fill("playful darker 808, more space")
     pg.get_by_role("radio", name="Whole sections").click()
     pg.get_by_role("button", name="Select verse, bars 5 to 12").click()
-    pg.get_by_role("radio", name="1", exact=True).click()
-    pg.get_by_role("button", name="Make 1 version").click()
+    pg.get_by_role("button", name="Apply", exact=True).click()
     pg.get_by_text("Removed from your description: playful").wait_for(timeout=120000)
 
     pg.set_viewport_size({"width": 390, "height": 800})

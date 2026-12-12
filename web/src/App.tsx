@@ -269,10 +269,15 @@ export default function App() {
     () => [...takes].reverse().filter((t) => t.kind !== "song" && !(hideDiscarded && t.rating === "discard")),
     [takes, hideDiscarded],
   );
-  const songTakes = useMemo(
-    () => [...takes].reverse().filter((t) => t.kind === "song" && !(hideDiscarded && t.rating === "discard")),
-    [takes, hideDiscarded],
-  );
+  // Studio edits apply in place: a song shows as its newest finished edit, and edits still being
+  // made (or that failed) show in the Studio only
+  const songTakes = useMemo(() => {
+    const replaced = new Set(takes.filter((t) => t.parent && t.status === "ok" && t.rating !== "discard").map((t) => t.parent));
+    return [...takes]
+      .reverse()
+      .filter((t) => t.kind === "song" && !(hideDiscarded && t.rating === "discard"))
+      .filter((t) => !replaced.has(t.id) && (!t.parent || t.status === "ok"));
+  }, [takes, hideDiscarded]);
   const layoutKey = (a: { kind: string; bars: number }[]) => a.map((s) => `${s.kind}:${s.bars}`).join(",");
   const isStale = (t: Take) =>
     !!arr && !!t.structure && layoutKey(t.structure) !== layoutKey(arr.sections);

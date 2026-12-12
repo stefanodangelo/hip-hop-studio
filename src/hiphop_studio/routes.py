@@ -17,6 +17,7 @@ from .arrangement import (
     STOP_LENGTHS,
     SUPPORTED_EVENTS,
     TEMPLATES,
+    VOCAL_LANES,
     Arrangement,
     template,
 )
@@ -425,6 +426,14 @@ def build_router(
             )
         )
 
+    @router.post("/projects/{song_id}/takes/{take_id}/vocals/split", status_code=201)
+    def split_vocals(song_id: str, take_id: str) -> Song:
+        return guard(lambda: vocals.split_and_mute(song_id, take_id))
+
+    @router.post("/projects/{song_id}/takes/{take_id}/vocals/unmute", status_code=201)
+    def unmute_vocals(song_id: str, take_id: str) -> Song:
+        return guard(lambda: vocals.unmute(song_id, take_id))
+
     @router.post("/projects/{song_id}/takes/{take_id}/own-lead", status_code=201)
     def own_lead(song_id: str, take_id: str, req: OwnLeadRequest) -> Song:
         return guard(
@@ -514,7 +523,8 @@ def build_router(
         return bool(((take.analysis or {}).get("sample") or {}).get("practice_only"))
 
     def _practice_suffix(take: Take) -> str:
-        return "-practice-only" if _practice(take) else ""
+        quiet = "-instrumental" if any(x in VOCAL_LANES for x in take.muted) else ""
+        return quiet + ("-practice-only" if _practice(take) else "")
 
     def _song_json(song: Song, take: Take) -> str:
         data = json.loads(song.model_dump_json())

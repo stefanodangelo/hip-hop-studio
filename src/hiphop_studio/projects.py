@@ -73,6 +73,7 @@ class Take(BaseModel):
     parent: str | None = None  # studio edits: the take this one was made from
     edit: dict[str, Any] | None = None  # studio edits: what was changed and how it went
     tempo_map: list[list[float]] | None = None  # song takes with a beat switch: [first bar, bpm]
+    muted: list[str] = Field(default_factory=list)  # lanes left out of the mix and the exports
     rating: Rating | None = None
     created_at: str = Field(default_factory=now)
 

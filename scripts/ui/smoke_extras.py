@@ -51,29 +51,27 @@ with sync_playwright() as p:
 
     # Studio: move backing to Vocalisms in the verse, no AI
     pg.get_by_role("button", name="Edit", exact=True).click()
-    pg.get_by_text("Version to edit").first.wait_for()
+    pg.get_by_text("Select bars").first.wait_for()
     pg.get_by_role("button", name="Select verse, bars 5 to 12").click()
     pg.select_option("select[aria-label='Move to lane']", "vocalisms")
     pg.get_by_role("button", name="Move bars 5–12").click()
-    pg.get_by_text("as a new take").first.wait_for(timeout=60000)
+    pg.get_by_text("in bars 5–12.").first.wait_for(timeout=60000)
 
-    # Split vocals and mute: a new version whose mix and export are the instrumental
+    # Split vocals and mute, in place: the song's mix and export become the instrumental
     pg.get_by_role("button", name="Split vocals and mute").click()
-    pg.get_by_text("Making a version with the vocals muted").wait_for(timeout=30000)
-    pg.wait_for_function(
-        "[...document.querySelectorAll('.studio article.take')].some(a => a.innerText.includes('Vocals split and muted') && a.querySelector('.actions'))",
-        timeout=180000,
-    )
-    pg.select_option("select[aria-label='Version to edit']", label=pg.locator("select[aria-label='Version to edit'] option", has_text="vocals muted").first.inner_text())
-    pg.get_by_text("its mix, stems and exports are the instrumental").wait_for()
+    pg.get_by_text("Muting the vocals").wait_for(timeout=30000)
+    pg.get_by_text("its mix, stems and exports are the instrumental").wait_for(timeout=180000)
     assert pg.get_by_role("link", name="Export instrumental (WAV)").is_visible()
     href = pg.get_by_role("link", name="Export instrumental (WAV)").get_attribute("href")
     assert "instrumental" in pg.request.get(BASE + href).headers["content-disposition"]
-    assert pg.get_by_text("Instrumental", exact=True).count() >= 1  # the badge on the song take
     pg.screenshot(path="/tmp/e2b_instrumental.png", full_page=True)
+    # the song card in Arrange is the muted song now, with its badge
+    pg.get_by_role("button", name="Arrange", exact=True).click()
+    assert pg.get_by_text("Instrumental", exact=True).count() >= 1
+    pg.get_by_role("button", name="Edit", exact=True).click()
     pg.get_by_role("button", name="Unmute vocals").click()
-    pg.get_by_text("Made a version with the vocals playing again").wait_for(timeout=30000)
-    pg.select_option("select[aria-label='Version to edit']", index=0)
+    pg.get_by_text("The vocals play again").wait_for(timeout=30000)
+    pg.get_by_role("button", name="Split vocals and mute").wait_for(timeout=60000)
 
     # Beat switch at bar 21 to boom bap, a different tempo
     pg.fill("input[aria-label='Switch from bar']", "21")
@@ -81,10 +79,7 @@ with sync_playwright() as p:
     assert pg.input_value("input[aria-label='Switch BPM']") == "90"
     pg.get_by_role("button", name="Switch the beat at bar 21").click()
     pg.get_by_text("Making the new beat from bar 21").wait_for(timeout=30000)
-    pg.wait_for_function(
-        "[...document.querySelectorAll('.studio article.take')].some(a => a.innerText.includes('Beat switch') && a.querySelector('.actions'))",
-        timeout=180000,
-    )
+    pg.wait_for_function("document.querySelector('.history').innerText.includes('Beat switch')", timeout=180000)
     pg.screenshot(path="/tmp/e3_switch.png", full_page=True)
 
     # The switched version shows its tempo change and checks the new beat on its own

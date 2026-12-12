@@ -82,18 +82,12 @@ with sync_playwright() as p:
 
     # strings on the hook only
     pg.get_by_role("button", name="Edit", exact=True).click()
-    pg.get_by_text("Version to edit").first.wait_for()
+    pg.get_by_text("Select bars").first.wait_for()
     pg.get_by_role("button", name="Select hook, bars 13 to 20").click()
     pg.get_by_role("button", name="Add an instrument here", exact=True).click()
     pg.select_option("select[aria-label='Instrument to add']", "strings_section")
-    pg.locator(".studio").get_by_role("radio", name="1", exact=True).click()
-    pg.get_by_role("button", name="Make 1 version").click()
-    pg.wait_for_function(
-        "document.querySelectorAll('.studio article.take .actions').length === 1", timeout=120000
-    )
-    txt = pg.locator(".studio article.take").first.inner_text()
-    assert "Add Strings section" in txt and "bars 13–20" in txt, txt
-    pg.get_by_role("button", name="Edit this one").click()
+    pg.get_by_role("button", name="Apply", exact=True).click()
+    pg.wait_for_function("document.querySelector('.history').innerText.includes('Add Strings section 13–20')", timeout=120000)
     assert pg.get_by_role("button", name="Studio Strings section, bar 13").count() == 1
     assert pg.get_by_role("button", name="Studio Sample, bar 13").count() == 1
     pg.screenshot(path="/tmp/r5_4_strings.png", full_page=True)

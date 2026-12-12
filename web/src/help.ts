@@ -6,7 +6,7 @@ export const HELP = {
   steps: "Where your song is. Brief describes the beat, Takes are short sketches, Arrange makes the whole song, Edit fixes parts of it and Export is where you download it. A greyed step opens once there is a song take.",
   pane: "Where a new beat starts. Pick a subgenre, adjust the brief, then make takes. To build around a loop instead, open “Build around a sample” near the bottom.",
   arrange: "Lay out the song's parts, add stops and effects and plan any vocals.\nMake song then builds the full song from the brief and these sections, locked to the bar grid. More than one take gives you versions to choose from.",
-  edit: "Change parts of a finished song take without redoing the whole song.",
+  edit: "Change parts of a finished song without redoing it. Edits apply in place, and the player at the bottom plays the song as it is now.",
   splitVocals: "Turns the voices off so you get the instrumental. It makes a new version, so the current one stays as it is. If the take has no vocal lanes, the engine first looks for singing inside the music. “Unmute vocals” brings them back.",
 
   // brief
@@ -82,7 +82,7 @@ export const HELP = {
   versions: "How many different attempts to make, so you can compare them.",
 
   // studio
-  versionToEdit: "The take you are changing. Edits never overwrite it, they make new takes. The trail underneath is its history, and Undo goes back one step.",
+  versionToEdit: "The song you are editing. Every edit is applied to it in place: when it finishes, the song plays with the change. The trail is what you have done so far, and Undo takes back the last edit. With more than one song take, pick which one to edit.",
   selectBars: "Choose which bars to change. Tap a section name or a bar. In Bars mode, tap the first and then the last.",
   fromBar: "The first bar of the selection.",
   toBar: "The last bar of the selection.",
@@ -105,5 +105,4 @@ export const HELP = {
   moveVocals: "Moves audio in the selected bars from one voice lane to another. No AI is involved.",
   moveFrom: "The lane the audio comes from.",
   moveTo: "The lane it goes to.",
-  versionsOf: "The new takes made from this one. Compare switches between A (before) and B (after) while the selection loops. “Edit this one” makes it your working take.",
 };

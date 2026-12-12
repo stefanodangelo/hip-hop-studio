@@ -253,3 +253,8 @@ button.link.danger:hover { color: var(--bad); }
   .t-ver, .t-loop { display: none; }
   .t-seek { order: 9; flex-basis: 100%; }
 }
+.history .now { color: var(--text); font-weight: 650; }
+.history button.link { margin-left: 0.6rem; }
+.pending { margin-top: 0.5rem; padding: 0.4rem 0.7rem; border: 1px solid var(--line); border-radius: 8px; background: var(--panel2); }
+.pending p { margin: 0; }
+.pending.failed { border-color: #6b2c2c; }

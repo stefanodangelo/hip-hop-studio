@@ -1,0 +1,85 @@
+{
+  "1": {
+    "class_type": "CheckpointLoaderSimple",
+    "inputs": { "ckpt_name": "{{checkpoint}}" }
+  },
+  "2": {
+    "class_type": "ModelSamplingAuraFlow",
+    "inputs": { "model": ["1", 0], "shift": 3.001 }
+  },
+  "3": {
+    "class_type": "ACEStep15TaskTextEncode",
+    "inputs": {
+      "clip": ["1", 1],
+      "text": "{{tags}}",
+      "task_type": "repaint",
+      "track_name": "None",
+      "lyrics": "{{lyrics}}",
+      "seed": "{{seed}}",
+      "bpm": "{{bpm}}",
+      "duration": "{{duration}}",
+      "timesignature": "{{timesignature}}",
+      "language": "{{language}}",
+      "keyscale": "{{keyscale}}",
+      "cfg_scale": 2.0,
+      "temperature": 0.85,
+      "top_p": 0.9,
+      "top_k": 0,
+      "min_p": 0.0
+    }
+  },
+  "4": {
+    "class_type": "ConditioningZeroOut",
+    "inputs": { "conditioning": ["3", 0] }
+  },
+  "5": {
+    "class_type": "LoadAudio",
+    "inputs": { "audio": "{{source_audio}}" }
+  },
+  "6": {
+    "class_type": "VAEEncodeAudio",
+    "inputs": { "audio": ["5", 0], "vae": ["1", 2] }
+  },
+  "7": {
+    "class_type": "ACEStep15NativeEditGuider",
+    "inputs": {
+      "model": ["2", 0],
+      "positive": ["3", 0],
+      "negative": ["4", 0],
+      "source_latents": ["6", 0],
+      "cfg": 1,
+      "repaint_start_seconds": "{{start_s}}",
+      "repaint_end_seconds": "{{end_s}}"
+    }
+  },
+  "8": {
+    "class_type": "RandomNoise",
+    "inputs": { "noise_seed": "{{seed}}" }
+  },
+  "9": {
+    "class_type": "KSamplerSelect",
+    "inputs": { "sampler_name": "euler" }
+  },
+  "10": {
+    "class_type": "BasicScheduler",
+    "inputs": { "model": ["2", 0], "scheduler": "simple", "steps": 8, "denoise": 1 }
+  },
+  "11": {
+    "class_type": "SamplerCustomAdvanced",
+    "inputs": {
+      "noise": ["8", 0],
+      "guider": ["7", 0],
+      "sampler": ["9", 0],
+      "sigmas": ["10", 0],
+      "latent_image": ["7", 1]
+    }
+  },
+  "12": {
+    "class_type": "VAEDecodeAudio",
+    "inputs": { "samples": ["11", 1], "vae": ["1", 2] }
+  },
+  "13": {
+    "class_type": "SaveAudioAdvanced",
+    "inputs": { "audio": ["12", 0], "filename_prefix": "{{filename_prefix}}", "format": "flac" }
+  }
+}

@@ -1,6 +1,7 @@
-"""Browser smoke for R4: Brief vocals, per-section plan, make vocals, Studio redo, own lead."""
+"""Browser smoke for R4: Brief vocals, per-section plan, make vocals, Studio redo, bring in vocals."""
 
 import io
+import re
 
 import numpy as np
 import soundfile as sf
@@ -57,42 +58,37 @@ with sync_playwright() as p:
         timeout=120000,
     )
     pg.get_by_role("button", name="Make vocals (1 version)").click()
+    # the song with vocals takes the place of its beat-only take in the list
     pg.wait_for_function(
-        "document.querySelectorAll('.take').length >= 4 && document.querySelectorAll('.take audio').length === document.querySelectorAll('.take').length",
+        "document.body.innerText.includes('Vocals from the plan') && document.querySelectorAll('.take audio').length === document.querySelectorAll('.take').length",
         timeout=120000,
     )
     pg.screenshot(path="/tmp/v3_made.png", full_page=True)
 
     # Studio: redo hook ad-libs on the vocal version
     pg.get_by_role("button", name="Edit", exact=True).click()
-    pg.get_by_text("Version to edit").first.wait_for()
-    options = pg.locator("select[aria-label='Version to edit'] option").all_inner_texts()
-    vocal = [o for o in options if "Vocals from the plan" in o]
-    assert vocal, options
-    pg.select_option("select[aria-label='Version to edit']", label=vocal[0])
+    pg.get_by_text("Select bars").first.wait_for()
+    # the song take that got the planned vocals: its history starts with them
+    history = lambda: pg.locator(".history").inner_text()
+    sel = pg.locator("select[aria-label='Song take to edit']")
+    if "Vocals from the plan" not in history():
+        sel.select_option(label=sel.locator("option", has_text="Vocals from the plan").first.inner_text())
+    assert "Vocals from the plan" in history(), history()
     pg.get_by_role("button", name="Select hook, bars 13 to 20").click()
     pg.get_by_role("button", name="More ad-libs", exact=True).click()
     assert pg.get_by_role("button", name="Studio Ad-libs, bar 13").count() == 1
-    pg.locator(".studio").get_by_role("radio", name="1", exact=True).click()
-    pg.get_by_role("button", name="Make 1 version").click()
-    pg.wait_for_function(
-        "document.querySelectorAll('.studio article.take .actions').length === 1", timeout=120000
-    )
-    txt = pg.locator(".studio article.take").first.inner_text()
-    assert "More ad-libs" in txt and "bars 13–20" in txt, txt
+    pg.get_by_role("button", name="Apply", exact=True).click()
+    pg.wait_for_function("document.querySelector('.history').innerText.includes('More ad-libs 13–20')", timeout=120000)
     pg.screenshot(path="/tmp/v4_redo.png", full_page=True)
 
-    # own lead
-    pg.set_input_files(
-        "input[aria-label='Upload a lead']",
+    # a recording of just the voice, on the lead lane
+    vocals = pg.get_by_role("region", name="Bring in vocals")
+    vocals.get_by_role("radio", name="Just vocals").click()
+    vocals.get_by_label("Upload a file with vocals").set_input_files(
         files=[{"name": "my lead.wav", "mimeType": "audio/wav", "buffer": wav_bytes()}],
     )
-    pg.wait_for_function(
-        "document.querySelectorAll(\"select[aria-label='Lead file'] option\").length === 2", timeout=20000
-    )
-    pg.select_option("select[aria-label='Lead file']", index=1)
-    pg.get_by_role("button", name="Place the lead").click()
-    pg.get_by_text("Placed your lead as a new take").wait_for(timeout=60000)
+    vocals.get_by_role("button", name="Place the vocals").click()
+    pg.get_by_role("button", name=re.compile("^Undo Vocals from")).wait_for(timeout=60000)
 
     pg.set_viewport_size({"width": 390, "height": 900})
     width = pg.evaluate("document.documentElement.scrollWidth")

@@ -66,7 +66,12 @@ with sync_playwright() as p:
     )
     txt = pg.locator(".take").first.inner_text()
     assert "16 bars, exactly" in txt and "drift" in txt, txt
+    # downloads live on Export, not Arrange
+    assert pg.get_by_role("link", name="Stems").count() == 0
+    pg.get_by_role("button", name="Export", exact=True).click()
     assert pg.get_by_role("link", name="Stems").count() >= 1
+    assert pg.get_by_role("button", name="Make song", exact=False).count() == 0  # nothing of Arrange here
+    pg.get_by_role("button", name="Arrange", exact=True).click()
     pg.screenshot(path="/tmp/a3_take.png", full_page=True)
 
     # the mix served for the player is exactly 16 bars with the stop silent

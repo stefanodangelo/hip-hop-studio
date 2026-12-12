@@ -51,7 +51,8 @@ def test_full_spike_on_fakes(comfy_engine, ace_engine, tmp_path):
     )
     by = {(r.backend, r.label): r for r in report.results}
     assert by[("comfyui", "generate")].status == "ok"
-    assert by[("comfyui", "repaint")].status == "skipped"  # no template shipped
+    assert by[("comfyui", "repaint")].status == "ok"
+    assert by[("comfyui", "cover")].status == "skipped"  # no template shipped
     for label in (
         "generate",
         "repaint",

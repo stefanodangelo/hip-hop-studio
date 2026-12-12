@@ -67,6 +67,10 @@ class Take(BaseModel):
     kind: TakeKind = "sketch"
     bars: int | None = None  # song takes: exact length, in bars
     structure: list[dict[str, Any]] | None = None  # song takes: the sections it was made for
+    # song takes: the sections as they are in the audio, once fixed or rearranged in the Studio
+    sections: list[dict[str, Any]] | None = None
+    # song takes: the lead lyrics the vocals were made from, by section id, carried to later edits
+    lyrics: dict[str, str] | None = None
     grid: dict[str, Any] | None = None  # song takes: what grid lock found and did
     split: dict[str, Any] | None = None  # song takes: how the lanes were made, and the leftover
     lanes: dict[str, str] | None = None  # song takes: lane name to file, relative to the project
@@ -94,6 +98,8 @@ class Song(BaseModel):
     created_at: str = Field(default_factory=now)
     updated_at: str = Field(default_factory=now)
     brief: Brief = Field(default_factory=Brief)
+    source: Literal["brief", "import"] = "brief"  # "import": started from an audio file
+    import_file: str | None = None  # the asset an imported song was made from
     arrangement: Arrangement = Field(default_factory=default_arrangement)
     takes: list[Take] = Field(default_factory=list)
     next_take_number: int = 1

@@ -6,7 +6,7 @@ import json
 import re
 from typing import Any
 
-from fastapi import APIRouter, File, HTTPException, UploadFile
+from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, Field
 
@@ -14,6 +14,7 @@ from .arrangement import (
     EVENT_INFO,
     LANE_LABELS,
     LANES,
+    MAX_TOTAL_BARS,
     STOP_LENGTHS,
     SUPPORTED_EVENTS,
     TEMPLATES,
@@ -29,6 +30,7 @@ from .engine_manager import EngineManager
 from .export import FORMATS, ExportUnavailable, export_take
 from .features import AVAILABLE_FROM, FEATURES, RELEASE, unsupported
 from .harmony import options as harmony_options
+from .importer import ImportService
 from .keycheck import NOTES
 from .phrases import (
     ADLIB_DELIVERY,
@@ -50,9 +52,11 @@ from .regions import CONTEXT_BARS
 from .render import stems_zip
 from .sample_service import SampleService
 from .sample_service import ready as sample_ready
+from .separate import Separation
 from .sketch import SketchService
-from .songrender import SongRenderer
+from .songrender import ASSET_LIMITS, SongRenderer
 from .studio import MAX_REGION_BARS, PRESET_BY_ID, StudioService, preset_summary
+from .vocal_import import VocalImportService
 from .vocals import LAYER_LABEL, LAYERS, MAX_VOCAL_BARS, Overrides, VocalService, ready
 
 OPTIONS: dict[str, list[dict[str, str]]] = {
@@ -99,43 +103,60 @@ class GenerateRequest(BaseModel):
 class EditRequest(BaseModel):
     preset: str | None = None
     prompt: str = Field("", max_length=300)
-    start_bar: int = Field(ge=1, le=128)
-    end_bar: int = Field(ge=1, le=128)
+    start_bar: int = Field(ge=1, le=MAX_TOTAL_BARS)
+    end_bar: int = Field(ge=1, le=MAX_TOTAL_BARS)
     lanes: list[str] | None = None
     count: int = Field(2, ge=1, le=4)
 
 
 class CopyRequest(BaseModel):
-    source_start: int = Field(ge=1, le=128)
-    target_start: int = Field(ge=1, le=128)
+    source_start: int = Field(ge=1, le=MAX_TOTAL_BARS)
+    target_start: int = Field(ge=1, le=MAX_TOTAL_BARS)
     bars: int = Field(ge=1, le=MAX_REGION_BARS)
     lanes: list[str] | None = None
+
+
+class SectionsRequest(BaseModel):
+    sections: list[dict[str, Any]] = Field(min_length=1, max_length=64)
+
+
+class RearrangeRequest(BaseModel):
+    # indexes into the take's sections: a section may repeat (to add one) or be left out
+    order: list[int] = Field(min_length=1, max_length=64)
+    smooth: bool = True  # repaint the bars around each new join so the song flows across it
+    fresh: list[int] = Field(default_factory=list, max_length=64)  # positions made as new music
 
 
 class VocalRequest(BaseModel):
     layer: str | None = None  # None with no preset: the whole vocal plan
     preset: str | None = None
-    start_bar: int | None = Field(None, ge=1, le=128)
-    end_bar: int | None = Field(None, ge=1, le=128)
+    start_bar: int | None = Field(None, ge=1, le=MAX_TOTAL_BARS)
+    end_bar: int | None = Field(None, ge=1, le=MAX_TOTAL_BARS)
     count: int = Field(1, ge=1, le=4)
+    # section id to lead lyrics, from the Studio: the whole run, with the lead singing these words
+    lyrics: dict[str, str] | None = Field(None, max_length=64)
+
+
+class VocalsOnRequest(BaseModel):
+    on: bool
 
 
 class ClearRequest(BaseModel):
     layer: str
-    start_bar: int = Field(ge=1, le=128)
-    end_bar: int = Field(ge=1, le=128)
+    start_bar: int = Field(ge=1, le=MAX_TOTAL_BARS)
+    end_bar: int = Field(ge=1, le=MAX_TOTAL_BARS)
 
 
 class MoveRequest(BaseModel):
     from_lane: str
     to_lane: str
-    start_bar: int = Field(ge=1, le=128)
-    end_bar: int = Field(ge=1, le=128)
+    start_bar: int = Field(ge=1, le=MAX_TOTAL_BARS)
+    end_bar: int = Field(ge=1, le=MAX_TOTAL_BARS)
 
 
 class OwnLeadRequest(BaseModel):
     asset: str
-    start_bar: int = Field(1, ge=1, le=128)
+    start_bar: int = Field(1, ge=1, le=MAX_TOTAL_BARS)
     gain_db: float = Field(0.0, ge=-24.0, le=12.0)
 
 
@@ -150,13 +171,39 @@ class GenerateSample(BaseModel):
 
 class InstrumentRequest(BaseModel):
     instrument: str
-    start_bar: int = Field(ge=1, le=128)
-    end_bar: int = Field(ge=1, le=128)
+    start_bar: int = Field(ge=1, le=MAX_TOTAL_BARS)
+    end_bar: int = Field(ge=1, le=MAX_TOTAL_BARS)
     count: int = Field(1, ge=1, le=4)
 
 
 class RatingRequest(BaseModel):
     rating: Rating | None = None
+
+
+class ImportRequest(BaseModel):
+    file: str
+    bpm: float = Field(ge=60, le=200)
+    first_beat_s: float = Field(ge=0)
+
+
+class VocalAnalyseRequest(BaseModel):
+    asset: str
+    mode: str = "song"  # "song": isolate the vocals first; "vocals": the file is just vocals
+
+
+class VocalImportRequest(VocalAnalyseRequest):
+    lane: str = "lead"
+    # bar `src_bar` of the file, counted from `first_beat_s` at `file_bpm`, lands on `dst_bar`
+    first_beat_s: float = Field(0.0, ge=-600, le=600)
+    file_bpm: float = Field(ge=30, le=400)
+    src_bar: int = Field(1, ge=1, le=512)
+    dst_bar: int = Field(1, ge=1, le=MAX_TOTAL_BARS)
+    src_from: int | None = Field(None, ge=1, le=512)
+    src_to: int | None = Field(None, ge=1, le=512)
+    nudge_ms: float = Field(0.0, ge=-4000, le=4000)
+    gain_db: float = Field(0.0, ge=-24.0, le=12.0)
+    pitch: int = Field(0, ge=-12, le=12)
+    replace: bool = True  # False: on top of what the lane holds there
 
 
 def build_router(
@@ -169,6 +216,9 @@ def build_router(
     vocals: VocalService,
     settings: Settings,
     samples: SampleService,
+    importer: ImportService,
+    separation: Separation,
+    vocal_import: VocalImportService,
 ) -> APIRouter:
     router = APIRouter(prefix="/api")
     switcher = BeatSwitchService(studio)
@@ -228,6 +278,7 @@ def build_router(
                 "loop_bars": [1, 2, 4, 8],
                 "key_roots": list(NOTES),
             },
+            "separation": separation.status(),
             "vocals": {
                 "available": vocals_ok,
                 "why": vocals_why,
@@ -252,6 +303,7 @@ def build_router(
                 "context_bars": CONTEXT_BARS,
             },
             "arrangement": {
+                "max_total_bars": MAX_TOTAL_BARS,
                 "events": [
                     {"id": k, **v, "supported": k in SUPPORTED_EVENTS}
                     for k, v in EVENT_INFO.items()
@@ -395,6 +447,14 @@ def build_router(
             )
         )
 
+    @router.put("/projects/{song_id}/takes/{take_id}/sections")
+    def set_sections(song_id: str, take_id: str, req: SectionsRequest) -> Song:
+        return guard(lambda: studio.set_sections(song_id, take_id, req.sections))
+
+    @router.post("/projects/{song_id}/takes/{take_id}/rearrange", status_code=202)
+    def rearrange(song_id: str, take_id: str, req: RearrangeRequest) -> Song:
+        return guard(lambda: studio.rearrange(song_id, take_id, req.order, req.smooth, req.fresh))
+
     @router.post("/projects/{song_id}/takes/{take_id}/vocals", status_code=202)
     def make_vocals(song_id: str, take_id: str, req: VocalRequest) -> Song:
         label, layer, overrides = "Vocals from the plan", req.layer, None
@@ -408,9 +468,19 @@ def build_router(
             overrides = Overrides(**dict(preset.overrides))
         elif layer is not None:
             label = f"{LAYER_LABEL.get(layer, layer)} from the plan"
+        elif req.lyrics is not None:
+            label = "Vocals from your lyrics"
         return guard(
             lambda: vocals.run(
-                song_id, take_id, layer, label, req.start_bar, req.end_bar, overrides, req.count
+                song_id,
+                take_id,
+                layer,
+                label,
+                req.start_bar,
+                req.end_bar,
+                overrides,
+                req.count,
+                lyrics=req.lyrics,
             )
         )
 
@@ -430,9 +500,9 @@ def build_router(
     def split_vocals(song_id: str, take_id: str) -> Song:
         return guard(lambda: vocals.split_and_mute(song_id, take_id))
 
-    @router.post("/projects/{song_id}/takes/{take_id}/vocals/unmute", status_code=201)
-    def unmute_vocals(song_id: str, take_id: str) -> Song:
-        return guard(lambda: vocals.unmute(song_id, take_id))
+    @router.put("/projects/{song_id}/takes/{take_id}/vocals/on")
+    def vocals_on(song_id: str, take_id: str, req: VocalsOnRequest) -> Song:
+        return guard(lambda: vocals.set_vocals_on(song_id, take_id, req.on))
 
     @router.post("/projects/{song_id}/takes/{take_id}/own-lead", status_code=201)
     def own_lead(song_id: str, take_id: str, req: OwnLeadRequest) -> Song:
@@ -488,12 +558,48 @@ def build_router(
         kind: str = "tag",
     ) -> dict[str, object]:
         guard(lambda: store.load(song_id))
-        if kind not in ("tag", "vocal", "sample"):
-            raise HTTPException(422, "kind must be tag, vocal or sample")
+        if kind not in ASSET_LIMITS:
+            raise HTTPException(422, "kind must be tag, vocal, sample or song")
         content = await file.read()
         return guard(
             lambda: renderer.save_asset(song_id, file.filename or "tag.wav", content, kind)
         )
+
+    @router.post("/projects/{song_id}/takes/{take_id}/vocals/import/analyse")
+    def analyse_vocals(song_id: str, take_id: str, req: VocalAnalyseRequest) -> dict[str, Any]:
+        return guard(lambda: vocal_import.analyse(song_id, take_id, req.asset, req.mode))
+
+    @router.post("/projects/{song_id}/takes/{take_id}/vocals/import", status_code=202)
+    def import_vocals(song_id: str, take_id: str, req: VocalImportRequest) -> Song:
+        return guard(lambda: vocal_import.start(song_id, take_id, **req.model_dump()))
+
+    @router.post("/imports", status_code=201)
+    async def new_import(
+        file: UploadFile = File(...),  # noqa: B008
+        title: str = Form(""),  # noqa: B008
+        subgenre: str = Form("trap"),  # noqa: B008
+    ) -> dict[str, Any]:
+        if subgenre not in PRESETS:
+            raise HTTPException(422, f"unknown subgenre {subgenre!r}")
+        content = await file.read()
+        return guard(lambda: importer.create(title, subgenre, file.filename or "song.wav", content))
+
+    @router.get("/projects/{song_id}/import/analysis")
+    def import_analysis(song_id: str, file: str, bpm: float | None = None) -> dict[str, Any]:
+        if bpm is not None and not 30 <= bpm <= 400:
+            raise HTTPException(422, "that tempo is out of range")
+        return guard(lambda: importer.analysis(song_id, file, bpm))
+
+    @router.get("/projects/{song_id}/import/preview")
+    def import_preview(song_id: str, file: str, bpm: float, first_beat_s: float) -> Response:
+        if not 30 <= bpm <= 400 or not 0 <= first_beat_s <= 600:
+            raise HTTPException(422, "that tempo or first bar is out of range")
+        data = guard(lambda: importer.preview(song_id, file, bpm, first_beat_s))
+        return Response(data, media_type="audio/wav")
+
+    @router.post("/projects/{song_id}/import", status_code=202)
+    def run_import(song_id: str, req: ImportRequest) -> Song:
+        return guard(lambda: importer.start(song_id, req.file, req.bpm, req.first_beat_s))
 
     @router.post("/projects/{song_id}/takes/{take_id}/rating")
     def rate(song_id: str, take_id: str, req: RatingRequest) -> Song:

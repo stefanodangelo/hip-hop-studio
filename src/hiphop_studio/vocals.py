@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import logging
 import re
-import threading
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -29,8 +28,8 @@ from .arrangement import (
 )
 from .banned import filter_text
 from .config import Settings
-from .draft import FIT_WARN_PCT, _fit_length, _to_stereo, fit_vocal
-from .jobs import JobResult, JobSpec, JobType
+from .draft import FIT_WARN_PCT, fit_vocal
+from .jobs import JobSpec, JobType
 from .phrases import (
     ADLIB_DELIVERY,
     ADLIB_DENSITY,
@@ -54,6 +53,8 @@ from .regions import (
     splice,
     window_for,
 )
+from .sectionmap import take_arrangement
+from .separate import extract_stems, run_queued
 from .songrender import read_audio_any, safe_asset_name, to_stereo
 from .studio import StudioService, _read, _stereo, _to_sr
 
@@ -227,6 +228,41 @@ def plan_steps(
     return steps
 
 
+def with_lyrics(
+    arrangement: Arrangement, lyrics: dict[str, str]
+) -> tuple[Arrangement, dict[str, str]]:
+    """The arrangement with the lead written from the Studio's lyrics, one text per section id.
+
+    A section with text gets the lead on, one without gets it off: the lyrics decide where the
+    lead sings. A "same as" from the plan is kept only where the text still matches the section
+    it copies, so a repeated hook stays an exact copy and a rewritten one is sung anew. Returns the
+    arrangement and the lyrics as they were used, which the new takes keep."""
+    ids = {s.id for s in arrangement.sections}
+    unknown = [k for k in lyrics if k not in ids]
+    if unknown:
+        raise ProjectError(
+            "the lyrics are for sections this version does not have; reload the Studio"
+        )
+    used = {s.id: lyrics.get(s.id, "").strip() for s in arrangement.sections}
+    for s in arrangement.sections:
+        if len(used[s.id]) > 2000:
+            raise ProjectError(f"the {SECTION_LABELS[s.kind]} lyrics are over 2000 characters")
+    if not any(used.values()):
+        raise ProjectError("write lyrics in at least one section")
+    sections = []
+    for s in arrangement.sections:
+        text = used[s.id]
+        same = s.vocals.lead.same_as
+        if same is not None and (not text or used.get(same) != text):
+            same = None
+        lead = s.vocals.lead.model_copy(update={"on": bool(text), "lyrics": text, "same_as": same})
+        vocals = s.vocals.model_copy(update={"lead": lead})
+        sections.append(s.model_copy(update={"vocals": vocals}))
+    return arrangement.model_copy(update={"sections": sections}), {
+        k: v for k, v in used.items() if v
+    }
+
+
 class VocalService:
     def __init__(self, studio: StudioService, settings: Settings) -> None:
         self.studio = studio
@@ -249,7 +285,10 @@ class VocalService:
         end_bar: int | None,
         overrides: Overrides | None,
         count: int,
+        lyrics: dict[str, str] | None = None,
     ) -> Song:
+        """Make vocals over a take. With `lyrics` (section id to text, from the Studio) the lead
+        sings those words wherever a section has some; the other layers follow the plan."""
         ok, why = ready(self.settings, self.base.backend)
         if not ok:
             raise ProjectError(why)
@@ -268,7 +307,18 @@ class VocalService:
                 raise ProjectError(str(exc)) from None
         if region is not None and layer is None:
             raise ProjectError("pick which vocal layer to redo")
-        steps = plan_steps(song.arrangement, layers, layer, region, overrides)
+        arrangement = take_arrangement(song, parent)
+        extra: dict[str, Any] = {
+            # new vocals are meant to be heard, even over a version with the vocals switched off
+            "muted": [x for x in parent.muted if x not in VOCAL_LANES],
+        }
+        if lyrics is not None:
+            if layer is not None or region is not None:
+                raise ProjectError("lyrics make the whole vocal run, not one layer or region")
+            arrangement, extra["lyrics"] = with_lyrics(arrangement, lyrics)
+            if "lead" not in layers:
+                layers.insert(0, "lead")
+        steps = plan_steps(arrangement, layers, layer, region, overrides)
         voice, removed = voice_phrase(song.brief.vocals.voice, song.brief.subgenre)
         edit = {
             "kind": "vocal", "preset": "vocals_run" if layer is None else f"vocal_{layer}",
@@ -278,9 +328,11 @@ class VocalService:
             "prompt": voice, "removed": removed, "steps_total": len(steps), "steps_done": 0,
             "failed": [],
         }  # fmt: skip
-        updated, created = self.studio._new_takes(song_id, parent, count, edit, "queued")
+        updated, created = self.studio._new_takes(song_id, parent, count, edit, "queued", extra)
         for k, take in enumerate(created):
-            self._runner.submit(self._run_take, song_id, parent, take, steps, voice, k)
+            self._runner.submit(
+                self._run_take, song_id, parent, take, steps, voice, k, lyrics is not None
+            )
         return updated
 
     def clear(self, song_id: str, take_id: str, layer: str, start_bar: int, end_bar: int) -> Song:
@@ -408,29 +460,7 @@ class VocalService:
         if not harmonic:
             raise ProjectError("this version has no Music or Sample lane to take vocals from")
         src_mix = sum(lanes[x] for x in harmonic)
-        folder = self.store.audio_dir(song_id) / "_tmp"
-        folder.mkdir(parents=True, exist_ok=True)
-        src = folder / f"split-src-{take.id}.wav"
-        sf.write(str(src), np.clip(src_mix, -1.0, 1.0), sr, subtype="PCM_24")
-        stems: dict[str, np.ndarray] = {}
-        try:
-            for name, track in (
-                ("vocal", self.settings.acestep_lead_track),
-                ("backing", self.settings.acestep_backing_track),
-            ):
-                spec = JobSpec(
-                    JobType.EXTRACT, track=track, model="base", source_audio=src,
-                    duration_s=max(10.0, len(src_mix) / sr), seed=take.seed,
-                    label=f"extract/{track}",
-                )  # fmt: skip
-                out = Path(self._job(song_id, take, spec))
-                try:
-                    data, asr = sf.read(str(out), dtype="float32", always_2d=True)
-                finally:
-                    out.unlink(missing_ok=True)
-                stems[name] = _fit_length(_to_stereo(data, asr, sr), len(src_mix))
-        finally:
-            src.unlink(missing_ok=True)
+        stems = extract_stems(self.base, self.settings, song_id, src_mix, sr, take.seed)
         fit = fit_vocal(src_mix, stems["vocal"], sr)
         if fit["fit_pct"] < FIT_WARN_PCT:
             raise ProjectError(
@@ -458,27 +488,20 @@ class VocalService:
             "warnings": [],
         }
 
-    def unmute(self, song_id: str, take_id: str) -> Song:
-        """A new version with the vocal lanes playing again."""
-        song = self.store.load(song_id)
-        parent = self.studio._base_take(song, take_id)
-        assert parent.bars
-        if not parent.muted:
-            raise ProjectError("nothing is muted in this version")
-        edit = {
-            "kind": "unmute", "preset": "unmute_vocals", "label": "Vocals back on",
-            "start_bar": 1, "end_bar": parent.bars, "lanes": list(parent.muted),
-            "prompt": "", "removed": [],
-        }  # fmt: skip
-        updated, [take] = self.studio._new_takes(song_id, parent, 1, edit, "processing")
-        try:
-            lanes, sr = self.studio._lane_audio(song_id, parent)
-            self.base._mark(song_id, take.id, muted=[])
-            self.studio._save(song_id, take, lanes, sr, {"edit": {}, "notes": []})
-        except Exception as exc:  # noqa: BLE001
-            self.base._mark(song_id, take.id, status="failed", error=f"unmute failed: {exc}")
-            raise ProjectError(f"unmute failed: {exc}") from None
-        return self.store.load(song_id)
+    def set_vocals_on(self, song_id: str, take_id: str, on: bool) -> Song:
+        """Switch the vocal lanes in or out of the mix and the exports. The audio does not change,
+        so this changes the take itself, like a mute button, rather than making a new version;
+        edits made on top of it keep the setting."""
+
+        def change(s: Song) -> None:
+            take = self.studio._base_take(s, take_id)
+            have = [x for x in VOCAL_LANES if x in (take.lanes or {})]
+            if not have:
+                raise ProjectError("this version has no vocals to switch on or off")
+            rest = [x for x in take.muted if x not in VOCAL_LANES]
+            take.muted = rest if on else sorted({*rest, *have})
+
+        return self.store.update(song_id, change)
 
     def place_lead(
         self, song_id: str, take_id: str, asset: str, start_bar: int, gain_db: float
@@ -570,8 +593,17 @@ class VocalService:
 
     # -- the run ---------------------------------------------------------------------------------
     def _run_take(
-        self, song_id: str, parent: Take, take: Take, steps: list[Step], voice: str, k: int
+        self,
+        song_id: str,
+        parent: Take,
+        take: Take,
+        steps: list[Step],
+        voice: str,
+        k: int,
+        fresh: bool = False,
     ) -> None:
+        """Make the steps into the take's lanes. `fresh` starts every vocal lane from silence, so a
+        section the new run leaves out has no old vocals left in it."""
         try:
             song = self.store.load(song_id)
             if all(t.id != take.id for t in song.takes):
@@ -583,6 +615,9 @@ class VocalService:
                 *(st.target for st in steps),
             }:
                 lanes.setdefault(lane, np.zeros((n, 2), dtype="float32"))
+            if fresh:
+                for lane in VOCAL_LANES:
+                    lanes[lane] = np.zeros((n, 2), dtype="float32")
             caption = re.sub(r",?\s*instrumental, no vocals\s*$", "", parent.caption).strip(", ")
             outcomes: list[StepOutcome] = []
             for step in steps:
@@ -718,28 +753,10 @@ class VocalService:
         return self.store.load(song_id).brief.seed
 
     def _job(self, song_id: str, take: Take, spec: JobSpec) -> str:
-        done = threading.Event()
-        box: dict[str, JobResult | None] = {"result": None}
-
-        def finished(record: Any) -> None:
-            box["result"] = record.result
-            done.set()
-
-        self.base.jobs.submit(
-            self.base.backend,
-            spec,
-            out_dir=self.store.audio_dir(song_id) / "_tmp",
-            before=lambda: self.base.manager.ensure(self.base.backend),
-            on_done=finished,
-        )
-        if not done.wait(timeout=self.settings.job_timeout_s * 2 + 60):
-            raise TimeoutError("the engine did not answer in time")
-        result = box["result"]
-        if result is None or result.status != "ok" or not result.outputs:
-            raise RuntimeError(
-                result.error if result and result.error else "the engine returned no audio"
-            )
-        return result.outputs[0]
+        return run_queued(
+            self.base, self.base.backend, song_id, spec, self.settings.job_timeout_s * 2 + 60,
+            lambda: self.base.manager.ensure(self.base.backend),
+        )[0]  # fmt: skip
 
     def _place(
         self,

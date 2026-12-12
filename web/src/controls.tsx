@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { Opt } from "./types";
 
 /** An "i" button that shows what a control does. It works by tap, so it also works on a phone. */
@@ -112,5 +112,49 @@ export function Chips({
         </button>
       ))}
     </div>
+  );
+}
+
+/** A popup that asks before something that cannot be taken back. Escape or the backdrop cancel. */
+export function Confirm({
+  title,
+  children,
+  yes,
+  onYes,
+  onNo,
+}: {
+  title: string;
+  children: ReactNode;
+  yes: string;
+  onYes: () => void;
+  onNo: () => void;
+}) {
+  const noRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => noRef.current?.focus(), []);
+  return (
+    <>
+      <div className="scrim" onClick={onNo} aria-hidden />
+      <div
+        className="confirm"
+        role="alertdialog"
+        aria-modal="true"
+        aria-label={title}
+        onKeyDown={(e) => {
+          if (e.key === "Escape") onNo();
+          e.stopPropagation(); // keys here are for the popup, not the player behind it
+        }}
+      >
+        <h3>{title}</h3>
+        <div className="small">{children}</div>
+        <div className="actions">
+          <button type="button" className="danger" onClick={onYes}>
+            {yes}
+          </button>
+          <button type="button" ref={noRef} onClick={onNo}>
+            Cancel
+          </button>
+        </div>
+      </div>
+    </>
   );
 }

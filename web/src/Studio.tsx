@@ -1,16 +1,41 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "./api";
 import { makeEvent } from "./Arrangement";
-import { Field, Head, Seg } from "./controls";
+import { Confirm, Field, Head, Seg } from "./controls";
 import { HELP } from "./help";
-import { barStartS } from "./tempo";
-import type { AnyLane, ArrEvent, Arrangement as Arr, Asset, Meta, SwitchBody, Take, VocalLane } from "./types";
+import { barAtS, barStartS } from "./tempo";
+import type { AnyLane, ArrEvent, Arrangement as Arr, Asset, Meta, Section, SwitchBody, Take, TakeSection, VocalLane } from "./types";
+import BringInVocals from "./BringInVocals";
+import SectionStrip from "./SectionStrip";
+import StudioVocals from "./StudioVocals";
 
 const laneName = (id: string, meta: Meta) =>
   meta.vocals.layers.find((l) => l.id === id)?.label ??
   (id === "sample" ? "Sample" : meta.instruments.find((i) => `inst_${i.id}` === id)?.label ?? id);
 
 const BAR_W = 30;
+
+const clock = (s: number) => {
+  const t = Math.max(0, Math.floor(s));
+  return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, "0")}`;
+};
+
+/** Small transport icons, drawn so they look the same on every system (no emoji fallback). */
+function Icon({ name }: { name: "play" | "pause" | "prev" | "next" | "back" | "fwd" }) {
+  const d = {
+    play: "M7 4.5v15l12-7.5z",
+    pause: "M6.5 4.5h4v15h-4zM13.5 4.5h4v15h-4z",
+    prev: "M5 5h2.5v14H5zM19 5v14L8.5 12z",
+    next: "M16.5 5H19v14h-2.5zM5 5v14l10.5-7z",
+    back: "M12 6v12L3.5 12zM20.5 6v12L12 12z",
+    fwd: "M12 6v12l8.5-6zM3.5 6v12L12 12z",
+  }[name];
+  return (
+    <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden focusable="false">
+      <path d={d} fill="currentColor" />
+    </svg>
+  );
+}
 
 type Preset = Meta["studio"]["presets"][number];
 
@@ -44,90 +69,57 @@ export function resolveRegion(
 
 const VOCALS: VocalLane[] = ["lead", "adlibs", "vocalisms"];
 const vocalsMuted = (t: Take) => (t.muted ?? []).some((x) => VOCALS.includes(x as VocalLane));
-const label = (t: Take) =>
-  (t.edit ? `Take ${t.number} · ${t.edit.label}, bars ${t.edit.start_bar}–${t.edit.end_bar}` : `Take ${t.number} · original`) +
-  (vocalsMuted(t) ? " · vocals muted" : "");
 
-type PlayerProps = {
-  songId: string;
-  version: string;
-  a: Take;
-  b: Take;
-  fromS: number;
-  toS: number;
-};
+/** A take's sections as {id, kind, bars, name}. Same rules as sectionmap.take_sections: a take made
+ *  before sections were recorded gets the plan's ids by position. Each keeps the vocal plan of the
+ *  Arrange section it came from. */
+export function takeSections(take: Take | null, plan: Arr): Section[] {
+  const byId = new Map(plan.sections.map((s) => [s.id, s]));
+  const blank = plan.sections[0]?.vocals;
+  const src: TakeSection[] =
+    take?.sections ??
+    (take?.structure && take.structure.length !== plan.sections.length
+      ? take.structure.map((s, i) => ({ id: `sec${i + 1}`, kind: s.kind, bars: s.bars, name: "" }))
+      : (take?.structure ?? plan.sections).map((s, i) => ({
+          id: plan.sections[i]?.id ?? `sec${i + 1}`,
+          kind: s.kind,
+          bars: s.bars,
+          name: plan.sections[i]?.name ?? "",
+        })));
+  return src.map((x) => ({ ...x, vocals: (byId.get(x.id)?.vocals ?? blank) as Section["vocals"] }));
+}
 
-/** Plays the selected bars of two versions in a loop and switches between them in place. */
-function AbPlayer({ songId, version, a, b, fromS, toS }: PlayerProps) {
-  const refA = useRef<HTMLAudioElement>(null);
-  const refB = useRef<HTMLAudioElement>(null);
-  const [side, setSide] = useState<"A" | "B">("B");
-  const [playing, setPlaying] = useState(false);
-  const [loop, setLoop] = useState(true);
-  const cur = () => (side === "A" ? refA.current : refB.current);
+const sectionLabel = (s: { kind: string; name?: string }, meta: Meta) =>
+  s.name || meta.arrangement.section_kinds.find((k) => k.id === s.kind)?.label || s.kind;
 
-  useEffect(() => {
-    for (const el of [refA.current, refB.current]) {
-      if (el) {
-        el.pause();
-        el.currentTime = fromS;
-      }
-    }
-    setPlaying(false);
-  }, [a.id, b.id, fromS, toS, version]);
+const spanText = (t: Take) =>
+  t.edit ? (t.edit.start_bar === t.edit.end_bar ? `bar ${t.edit.start_bar}` : `bars ${t.edit.start_bar}–${t.edit.end_bar}`) : "";
 
-  const toggle = () => {
-    const el = cur();
-    if (!el) return;
-    if (playing) {
-      el.pause();
-      setPlaying(false);
-    } else {
-      if (el.currentTime < fromS || el.currentTime >= toS) el.currentTime = fromS;
-      void el.play();
-      setPlaying(true);
-    }
-  };
-  const swap = (next: "A" | "B") => {
-    const from = cur();
-    const to = next === "A" ? refA.current : refB.current;
-    if (!from || !to || next === side) return;
-    to.currentTime = from.currentTime;
-    from.pause();
-    if (playing) void to.play();
-    setSide(next);
-  };
-  const tick = (el: HTMLAudioElement, mine: "A" | "B") => {
-    if (mine !== side) return;
-    if (el.currentTime >= toS) {
-      if (loop) {
-        el.currentTime = fromS;
-      } else {
-        el.pause();
-        setPlaying(false);
-      }
-    }
-  };
-
+/** What the last edit did that is worth knowing: level and timing match, parts that failed, removed words. */
+function EditNotes({ t }: { t: Take }) {
+  const e = t.edit;
+  if (!e) return null;
   return (
-    <div className="ab" role="group" aria-label="Compare versions">
-      <audio ref={refA} preload="auto" src={api.audioUrl(songId, a.id, version)} onTimeUpdate={(e) => tick(e.currentTarget, "A")} />
-      <audio ref={refB} preload="auto" src={api.audioUrl(songId, b.id, version)} onTimeUpdate={(e) => tick(e.currentTarget, "B")} />
-      <button type="button" className="primary" onClick={toggle}>
-        {playing ? "Pause" : "Play selection"}
-      </button>
-      <div className="seg" role="radiogroup" aria-label="Which version you hear">
-        <button type="button" role="radio" aria-checked={side === "A"} className={side === "A" ? "on" : ""} onClick={() => swap("A")}>
-          A · {a.edit ? `Take ${a.number}` : "Original"}
-        </button>
-        <button type="button" role="radio" aria-checked={side === "B"} className={side === "B" ? "on" : ""} onClick={() => swap("B")}>
-          B · Take {b.number}
-        </button>
-      </div>
-      <label className="muted small">
-        <input type="checkbox" checked={loop} onChange={(e) => setLoop(e.target.checked)} /> Loop
-      </label>
-    </div>
+    <>
+      {e.prompt && <p className="muted small">“{e.prompt}”</p>}
+      {e.kind === "repaint" && (e.timing_match ?? 0) > 0 && (
+        <p className="muted small">
+          Matched level {e.gain_db ?? 0} dB{e.shift_ms ? `, timing moved ${e.shift_ms} ms` : ", timing already on the grid"}.
+        </p>
+      )}
+      {e.failed && e.failed.length > 0 && (
+        <p className="check drift">
+          ⚠ {e.failed.length} part{e.failed.length > 1 ? "s" : ""} could not be made: {e.failed.map((f) => f.step).join("; ")}
+        </p>
+      )}
+      {e.notes?.map((n) => (
+        <p key={n} className="muted small">
+          {n}
+        </p>
+      ))}
+      {e.length_note && <p className="check drift">⚠ {e.length_note}</p>}
+      {e.removed.length > 0 && <p className="check drift">Removed from your description: {e.removed.join(", ")}</p>}
+    </>
   );
 }
 
@@ -140,7 +132,9 @@ type Props = {
   version: string;
   busy: boolean;
   assets: Asset[];
-  onUpload: (f: File) => Promise<void>;
+  /** The song was started from an audio file. */
+  imported: boolean;
+  onUpload: (f: File) => Promise<Asset | undefined>;
   onSong: (takes: Take[]) => void;
   onArrangement: (a: Arr) => void;
   onRate: (takeId: string, r: "keep" | "discard" | null) => void;
@@ -149,41 +143,107 @@ type Props = {
 };
 
 export default function Studio(p: Props) {
-  const { meta, arrangement } = p;
+  const { meta } = p;
+  const plan = p.arrangement; // the Arrange step's plan; the Studio uses the song's own sections
   const studio = meta.studio;
-  const total = arrangement.sections.reduce((n, s) => n + s.bars, 0);
+  const planTotal = plan.sections.reduce((n, s) => n + s.bars, 0);
   const songTakes = useMemo(() => p.takes.filter((t) => t.kind === "song" && t.status === "ok" && t.lanes), [p.takes]);
 
-  const [baseId, setBaseId] = useState<string | null>(null);
+  const [rootId, setRootId] = useState<string | null>(null);
+  // "+" on a line between sections: add one there (after -1 is the start), a repeat of a section
+  // or new music modelled on one
+  const [adding, setAdding] = useState<{ after: number; from: number; fresh: boolean } | null>(null);
+  const [removing, setRemoving] = useState<number | null>(null); // "−" on a section asks first
+  const [orderSlot, setOrderSlot] = useState<HTMLDivElement | null>(null);
   const [start, setStart] = useState(1);
-  const [end, setEnd] = useState(Math.min(8, Math.max(total, 1)));
+  const [end, setEnd] = useState(Math.min(8, Math.max(planTotal, 1)));
   const [anchor, setAnchor] = useState<number | null>(null);
   const [snap, setSnap] = useState<"section" | "bar">("section");
   const [presetId, setPresetId] = useState("harder_drums");
   const [lanes, setLanes] = useState<AnyLane[]>(["drums"]);
   const [prompt, setPrompt] = useState("");
-  const [count, setCount] = useState(2);
+  const count = 1; // an edit replaces the bars in the song, so there is one result
   const [copyFrom, setCopyFrom] = useState(1);
   const [note, setNote] = useState<string | null>(null);
-  const [compareId, setCompareId] = useState<string | null>(null);
   const [instrument, setInstrument] = useState("strings_section");
-  const [leadFile, setLeadFile] = useState("");
-  const [leadBar, setLeadBar] = useState(1);
-  const [leadDb, setLeadDb] = useState(0);
   const [sw, setSw] = useState<{ bar: number; subgenre: string; bpm: string; key_root: string; key_colour: string; notes: string }>({
     bar: 1, subgenre: "", bpm: "", key_root: "", key_colour: "", notes: "",
   });
   const [moveFrom, setMoveFrom] = useState<VocalLane>("adlibs");
   const [moveTo, setMoveTo] = useState<VocalLane>("vocalisms");
-  const fileRef = useRef<HTMLInputElement>(null);
+  // the song player pinned to the bottom of the screen: it plays the version being edited
+  const audioRef = useRef<HTMLAudioElement>(null);
+  const gridRef = useRef<HTMLDivElement>(null);
+  const keysRef = useRef<(e: KeyboardEvent) => void>(() => undefined);
+  const [playing, setPlaying] = useState(false);
+  const [pos, setPos] = useState(0);
+  const [dur, setDur] = useState(0);
+  const [loopSel, setLoopSel] = useState(false);
+  const resumeRef = useRef(false);
+  const posRef = useRef(0);
+  posRef.current = pos;
+  const loopRef = useRef<{ from: number; to: number } | null>(null);
 
-  // the version being edited stays put: new edits finishing must not become the default
-  const original = [...songTakes].reverse().find((t) => !t.parent) ?? songTakes[songTakes.length - 1] ?? null;
-  const base = songTakes.find((t) => t.id === baseId) ?? original;
+  // follow the audio smoothly while it plays; timeupdate alone moves the playhead in jumps
   useEffect(() => {
-    if (!baseId && original) setBaseId(original.id);
-  }, [baseId, original]);
+    if (!playing) return;
+    let id = 0;
+    const step = () => {
+      const el = audioRef.current;
+      const loop = loopRef.current;
+      if (el && loop && el.currentTime >= loop.to) el.currentTime = loop.from;
+      if (el) setPos(el.currentTime);
+      id = requestAnimationFrame(step);
+    };
+    id = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(id);
+  }, [playing]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => keysRef.current(e);
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  // Edits apply in place. On disk every edit is still a take made from the one before (that chain
+  // is what Undo walks back), but the screen only ever shows the newest finished one: the song.
+  // rootId is where to start following edits from; it moves to the parent on Undo so that the
+  // screen stays on the same song when that song has branches (several vocal versions, say)
+  const roots = songTakes.filter((t) => !t.parent);
+  const live = (k: Take) => k.rating !== "discard";
+  const tips = songTakes.filter((t) => live(t) && !songTakes.some((k) => k.parent === t.id && live(k)));
+  const start0 = songTakes.find((t) => t.id === rootId) ?? roots[roots.length - 1] ?? null;
+  const base = useMemo(() => {
+    let cur = start0;
+    for (let i = 0; cur && i < 200; i++) {
+      const id: string = cur.id;
+      const kids = songTakes.filter((k) => k.parent === id && k.rating !== "discard");
+      if (kids.length === 0) break;
+      cur = kids[kids.length - 1];
+    }
+    return cur;
+  }, [start0, songTakes]);
+  // the song's sections as they are in its audio (fixed or rearranged here), with the plan's events
+  const arrangement: Arr = useMemo(() => ({ ...plan, sections: takeSections(base, plan) }), [base, plan]);
+  const total = arrangement.sections.reduce((n, s) => n + s.bars, 0);
   const preset = studio.presets.find((x) => x.id === presetId) ?? studio.presets[0];
+
+  // the vocals switch changes the mix of the same take, so it is part of the audio's address
+  const audioVersion = `${p.version}${base && vocalsMuted(base) ? "-novox" : ""}`;
+  // a finished edit is a new file: carry on from the same place, playing if it was
+  useEffect(() => {
+    resumeRef.current = playing;
+    setPlaying(false);
+  }, [base?.id, audioVersion]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // keep the playhead in view on a long song
+  const headBar = Math.floor(barAtS(base?.tempo_map, p.bpm, pos) + 1e-6);
+  useEffect(() => {
+    const wrap = gridRef.current;
+    if (!playing || !wrap) return;
+    const x = (headBar - 1) * BAR_W;
+    if (x < wrap.scrollLeft || x > wrap.scrollLeft + wrap.clientWidth - 86 - 3 * BAR_W) wrap.scrollLeft = Math.max(0, x - 2 * BAR_W);
+  }, [headBar, playing]);
 
   useEffect(() => {
     if (preset.job === "clear") {
@@ -210,11 +270,8 @@ export default function Studio(p: Props) {
     }
     return chain;
   }, [base, byId]);
-  const candidates = useMemo(
-    () => p.takes.filter((t) => base && t.parent === base.id && !(t.rating === "discard")).reverse(),
-    [p.takes, base],
-  );
-  const compare = candidates.find((t) => t.id === compareId && t.status === "ok") ?? candidates.find((t) => t.status === "ok") ?? null;
+  // an edit being made, or one that failed, on top of the song
+  const pending = useMemo(() => p.takes.filter((t) => base && t.parent === base.id && t.status !== "ok"), [p.takes, base]);
 
   const sectionAt = (bar: number) => {
     let b = 1;
@@ -249,8 +306,6 @@ export default function Studio(p: Props) {
         ? `bar ${region.start}`
         : `bars ${region.start}–${region.end}`;
   const shown = typeof region === "string" ? { start, end } : region;
-  const fromS = barStartS(base?.tempo_map, p.bpm, Math.max(1, shown.start - studio.context_bars));
-  const toS = barStartS(base?.tempo_map, p.bpm, Math.min(total, shown.end + studio.context_bars) + 1);
 
   const toggleLane = (l: AnyLane) =>
     setLanes((cur) => (cur.includes(l) ? (cur.length > 1 ? cur.filter((x) => x !== l) : cur) : [...cur, l]));
@@ -267,7 +322,7 @@ export default function Studio(p: Props) {
           lanes,
         });
         p.onSong(s.takes);
-        setNote(`Copied bars ${copyFrom}–${copyFrom + end - start} to bars ${start}–${end} as a new take.`);
+        setNote(`Copied bars ${copyFrom}–${copyFrom + end - start} to bars ${start}–${end}.`);
       } else if (preset.job === "vocal") {
         const s = await api.makeVocals(p.songId, base.id, {
           preset: preset.id,
@@ -276,18 +331,16 @@ export default function Studio(p: Props) {
           count,
         });
         p.onSong(s.takes);
-        setCompareId(null);
       } else if (preset.job === "instrument") {
         const s = await api.addInstrument(p.songId, base.id, { instrument, start_bar: start, end_bar: end, count });
         p.onSong(s.takes);
-        setCompareId(null);
       } else if (preset.job === "clear") {
         const s = await api.clearVocals(p.songId, base.id, { layer: lanes[0], start_bar: start, end_bar: end });
         p.onSong(s.takes);
-        setNote(`Cleared bars ${start}–${end} as a new take.`);
+        setNote(`Cleared bars ${start}–${end}.`);
       } else if (preset.job === "event") {
         const e: ArrEvent = { ...makeEvent("only_808", start, null), length_bars: end - start + 1 };
-        p.onArrangement({ ...arrangement, events: [...arrangement.events, e] });
+        p.onArrangement({ ...plan, events: [...plan.events, e] });
         setNote("Added an 808-only event. Edit or remove it in the Arrange step.");
       } else {
         const s = await api.edit(p.songId, base.id, {
@@ -299,7 +352,6 @@ export default function Studio(p: Props) {
           count,
         });
         p.onSong(s.takes);
-        setCompareId(null);
       }
     } catch (e) {
       p.onError(e);
@@ -321,32 +373,19 @@ export default function Studio(p: Props) {
         ? "Add 808-only event"
         : preset.job === "clear"
           ? "Clear now"
-          : `Make ${count} version${count > 1 ? "s" : ""}`;
+          : "Apply";
   const vocalLanes = meta.vocals.layers.filter((l) => base.lanes?.[l.id] || lanes.includes(l.id as AnyLane));
   const extraLanes = Object.keys(base.lanes ?? {}).filter((k) => k === "sample" || k.startsWith("inst_"));
-  const leadAssets = p.assets.filter((a) => a.kind === "vocal");
-  const placeLead = async () => {
-    if (!leadFile) return;
-    setNote(null);
-    try {
-      const s = await api.ownLead(p.songId, base.id, { asset: leadFile, start_bar: leadBar, gain_db: leadDb });
-      p.onSong(s.takes);
-      setNote("Placed your lead as a new take. Add ad-libs and vocalisms around it with the presets above.");
-    } catch (e) {
-      p.onError(e);
-    }
-  };
   const doSwitch = async () => {
     setNote(null);
     try {
-      const body: SwitchBody = { bar: sw.bar, takes: Math.min(count, 2), notes: sw.notes };
+      const body: SwitchBody = { bar: sw.bar, takes: count, notes: sw.notes };
       if (sw.subgenre) body.subgenre = sw.subgenre;
       if (sw.bpm) body.bpm = Number(sw.bpm);
       if (sw.key_root) body.key_root = sw.key_root;
       if (sw.key_colour) body.key_colour = sw.key_colour;
       const s = await api.beatSwitch(p.songId, base.id, body);
       p.onSong(s.takes);
-      setCompareId(null);
       setNote(`Making the new beat from bar ${sw.bar}. Bars before it stay exactly as they are.`);
     } catch (e) {
       p.onError(e);
@@ -358,67 +397,206 @@ export default function Studio(p: Props) {
     try {
       const s = await api.moveVocals(p.songId, base.id, { from_lane: moveFrom, to_lane: moveTo, start_bar: region.start, end_bar: region.end });
       p.onSong(s.takes);
-      setNote(`Moved ${laneName(moveFrom, meta)} to ${laneName(moveTo, meta)} in ${regionText} as a new take.`);
+      setNote(`Moved ${laneName(moveFrom, meta)} to ${laneName(moveTo, meta)} in ${regionText}.`);
     } catch (e) {
       p.onError(e);
     }
   };
   const hasVocalLanes = (["lead", "adlibs", "vocalisms"] as VocalLane[]).some((l) => base.lanes?.[l]);
-  const muted = vocalsMuted(base);
-  const doSplit = async () => {
-    setNote(null);
-    try {
-      const s = await api.splitVocals(p.songId, base.id);
-      p.onSong(s.takes);
-      setCompareId(null);
-      setNote("Making a version with the vocals muted. It plays and exports as the instrumental.");
-    } catch (e) {
-      p.onError(e);
+  const map = base.tempo_map;
+  // the epsilon keeps a seek to a bar line from reading as the end of the bar before
+  const curBar = Math.min(total + 0.999, barAtS(map, p.bpm, pos) + 1e-6);
+  const sectionStarts = (() => {
+    let b = 1;
+    return arrangement.sections.map((s) => {
+      const first = b;
+      b += s.bars;
+      return { first, kind: s.kind, name: s.name };
+    });
+  })();
+  const here = [...sectionStarts].reverse().find((s) => s.first <= curBar);
+  const hereLabel = here ? sectionLabel(here, meta) : "";
+  const selFromS = barStartS(map, p.bpm, shown.start);
+  const selToS = barStartS(map, p.bpm, shown.end + 1);
+  loopRef.current = loopSel ? { from: selFromS, to: selToS } : null;
+
+  const seekS = (s: number) => {
+    const el = audioRef.current;
+    const t = Math.max(0, Math.min(dur || s, s));
+    if (el) el.currentTime = t;
+    setPos(t);
+  };
+  const seekBar = (bar: number) => seekS(barStartS(map, p.bpm, Math.max(1, Math.min(total, bar))));
+  const playPause = () => {
+    const el = audioRef.current;
+    if (!el) return;
+    if (!el.paused) {
+      el.pause();
+      return;
+    }
+    if (loopSel && (el.currentTime < selFromS || el.currentTime >= selToS)) seekS(selFromS);
+    else if (dur && el.currentTime >= dur - 0.05) seekS(0);
+    void el.play().catch(p.onError);
+  };
+  // a press just after a bar or section line goes to the one before, like a CD player
+  const backBar = () => seekBar(Math.max(1, Math.ceil(curBar - 1.1)));
+  const fwdBar = () => {
+    if (Math.floor(curBar) < total) seekBar(Math.floor(curBar) + 1);
+  };
+  const prevSection = () => seekBar([...sectionStarts].reverse().find((s) => s.first < curBar - 0.1)?.first ?? 1);
+  const nextSection = () => {
+    const next = sectionStarts.find((s) => s.first > curBar + 0.001);
+    if (next) seekBar(next.first);
+  };
+  keysRef.current = (e: KeyboardEvent) => {
+    const t = e.target as HTMLElement | null;
+    if (e.ctrlKey || e.metaKey || e.altKey || (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)))) return;
+    if (e.key === " ") {
+      if (t?.tagName === "BUTTON" || t?.tagName === "A") return; // Space presses the focused button
+      e.preventDefault();
+      playPause();
+    } else if (e.key === "ArrowLeft") {
+      e.preventDefault();
+      if (e.shiftKey) prevSection();
+      else backBar();
+    } else if (e.key === "ArrowRight") {
+      e.preventDefault();
+      if (e.shiftKey) nextSection();
+      else fwdBar();
     }
   };
-  const doUnmute = async () => {
-    setNote(null);
-    try {
-      const s = await api.unmuteVocals(p.songId, base.id);
-      p.onSong(s.takes);
-      setCompareId(null);
-      setNote("Made a version with the vocals playing again.");
-    } catch (e) {
-      p.onError(e);
-    }
-  };
+  const showHead = playing || pos > 0;
+
   const switches = base.tempo_map && base.tempo_map.length > 1 ? base.tempo_map.slice(1).map(([bar]) => bar) : [];
-  const parent = base.parent ? byId.get(base.parent) : undefined;
+  // a song as it is now: the take it started from, how many edits, and the last one
+  const songName = (t: Take) => {
+    let first = t;
+    let edits = 0;
+    for (let i = 0; first.parent && i < 200; i++) {
+      const up = byId.get(first.parent);
+      if (!up) break;
+      first = up;
+      edits++;
+    }
+    return (
+      `Song take ${first.number}` +
+      (edits ? ` · ${edits} edit${edits > 1 ? "s" : ""}, last ${t.edit?.label ?? ""}` : "") +
+      (vocalsMuted(t) ? " · vocals off" : "")
+    );
+  };
+  // adding and removing sections rebuilds the song from its own audio, like a rearrange
+  const reorder = async (order: number[], fresh: number[], done: string) => {
+    setNote(null);
+    try {
+      const s = await api.rearrange(p.songId, base.id, { order, smooth: !p.imported, fresh });
+      p.onSong(s.takes);
+      setNote(done);
+    } catch (e) {
+      p.onError(e);
+    }
+  };
+  const sectionWhat = (i: number) => {
+    const s = arrangement.sections[i];
+    const first = arrangement.sections.slice(0, i).reduce((n, x) => n + x.bars, 1);
+    return `${sectionLabel(s, meta)}, bars ${first}–${first + s.bars - 1}`;
+  };
+  const removeSection = async (i: number) => {
+    setRemoving(null);
+    const what = sectionWhat(i);
+    const order = arrangement.sections.map((_x, k) => k).filter((k) => k !== i);
+    await reorder(order, [], `Removing the ${what}.`);
+  };
+  const addSection = async () => {
+    if (!adding) return;
+    const order = arrangement.sections.map((_x, k) => k);
+    order.splice(adding.after + 1, 0, adding.from);
+    const src = arrangement.sections[adding.from];
+    setAdding(null);
+    await reorder(
+      order,
+      adding.fresh ? [adding.after + 1] : [],
+      adding.fresh
+        ? `Making a new ${sectionLabel(src, meta)} of ${src.bars} bars, then fitting it in.`
+        : `Adding a repeat of the ${sectionLabel(src, meta)}.`,
+    );
+  };
+  const addedBars = adding ? arrangement.sections[adding.from]?.bars ?? 0 : 0;
+  const addedWhere = !adding ? "" : adding.after < 0 ? "at the start" : `after the ${sectionLabel(arrangement.sections[adding.after], meta)}`;
+
+  const undo = () => {
+    if (!base.edit) return;
+    if (!window.confirm(`Undo "${base.edit.label}, ${spanText(base)}"? It cannot be redone.`)) return;
+    setRootId(base.parent ?? null);
+    p.onDelete(base.id);
+    setNote(null);
+  };
   const inSel = (bar: number) => bar >= shown.start && bar <= shown.end;
 
   return (
-    <div className="studio">
+    <div className="studio with-transport">
       <section className="panel">
         <div className="row-head">
-          <Head title="Version to edit" info={HELP.versionToEdit} />
-          <select aria-label="Version to edit" value={base.id} onChange={(e) => setBaseId(e.target.value)}>
-            {songTakes.map((t) => (
-              <option key={t.id} value={t.id}>
-                {label(t)}
-              </option>
-            ))}
-          </select>
+          <Head title="Song" info={HELP.versionToEdit} />
+          {tips.length > 1 && (
+            <select aria-label="Song take to edit" value={base.id} onChange={(e) => setRootId(e.target.value)}>
+              {tips.map((t) => (
+                <option key={t.id} value={t.id}>
+                  {songName(t)}
+                </option>
+              ))}
+            </select>
+          )}
         </div>
         <p className="muted small history" aria-label="History">
-          {history.map((t, i) => (
-            <span key={t.id}>
-              {i > 0 && " → "}
-              <button type="button" className={`link ${t.id === base.id ? "now" : ""}`} onClick={() => setBaseId(t.id)}>
-                {t.edit ? `${t.edit.label} ${t.edit.start_bar}–${t.edit.end_bar}` : `Take ${t.number}`}
-              </button>
-            </span>
-          ))}
-          {parent && (
-            <button type="button" className="link" onClick={() => setBaseId(parent.id)}>
-              {"  "}Undo
+          {history.length <= 1
+            ? "No edits yet."
+            : history.map((t, i) => (
+                <span key={t.id} className={t.id === base.id ? "now" : ""}>
+                  {i > 0 && " → "}
+                  {t.edit ? `${t.edit.label} ${t.edit.start_bar}–${t.edit.end_bar}` : `Take ${t.number}`}
+                </span>
+              ))}
+          {base.edit && (
+            <button type="button" className="link" disabled={p.busy} onClick={undo}>
+              Undo {base.edit.label}
             </button>
           )}
         </p>
+        {base.edit && <EditNotes t={base} />}
+        {pending.map((t) => (
+          <div key={t.id} className={`pending ${t.status}`} aria-live="polite">
+            <p className="small">
+              {t.status === "failed" ? (
+                <span className="bad">
+                  {t.edit?.label} failed: {t.error}
+                </span>
+              ) : (
+                <>
+                  <strong>{t.edit?.label}</strong>, {spanText(t)}:{" "}
+                  {t.edit?.kind === "rearrange"
+                    ? `smoothing the joins… ${t.edit.steps_done ?? 0}/${t.edit.steps_total ?? "?"}`
+                    : t.edit?.kind === "import_vocals"
+                    ? "bringing in the vocals…"
+                    : t.status === "queued"
+                    ? "waiting…"
+                    : t.status === "processing"
+                      ? "splicing it in…"
+                      : t.edit?.kind === "vocal"
+                        ? `singing… ${t.edit.steps_done ?? 0}/${t.edit.steps_total ?? "?"}`
+                        : t.edit?.kind === "beat_switch"
+                          ? "making the new beat…"
+                          : "repainting…"}
+                </>
+              )}
+              {t.status === "failed" && (
+                <button type="button" className="link" onClick={() => p.onDelete(t.id)}>
+                  Dismiss
+                </button>
+              )}
+            </p>
+            {t.status !== "failed" && <div className="bar" aria-hidden />}
+          </div>
+        ))}
       </section>
 
       <section className="panel">
@@ -436,29 +614,63 @@ export default function Studio(p: Props) {
             }}
           />
         </div>
-        <div className="gridwrap">
-          <div className="grid" style={{ width: total * BAR_W + 86 }}>
+        <div className="gridwrap" ref={gridRef}>
+          <div className="grid" style={{ width: total * BAR_W + 86 + 12 }}>
+            <div className="g-row g-ruler">
+              <span className="g-label">Play from</span>
+              <div className="g-cells" style={{ width: total * BAR_W }}>
+                {Array.from({ length: total }, (_, i) => (
+                  <button
+                    type="button"
+                    key={i}
+                    className={`g-tick ${(i + 1) % 4 === 1 ? "phrase" : ""}`}
+                    style={{ width: BAR_W }}
+                    aria-label={`Play from bar ${i + 1}`}
+                    title={`Play from bar ${i + 1}`}
+                    onClick={() => {
+                      seekBar(i + 1);
+                      if (audioRef.current?.paused) playPause();
+                    }}
+                  >
+                    {(i + 1) % 4 === 1 ? i + 1 : ""}
+                  </button>
+                ))}
+                {showHead && <span className="playhead" style={{ left: (curBar - 1) * BAR_W }} />}
+              </div>
+            </div>
             <div className="g-row g-sections">
-              <span className="g-label" />
-              {(() => {
-                let b = 1;
-                return arrangement.sections.map((s) => {
-                  const first = b;
-                  b += s.bars;
-                  return (
-                    <button
-                      type="button"
-                      key={s.id}
-                      className={`g-sec k-${s.kind}`}
-                      style={{ width: s.bars * BAR_W }}
-                      onClick={() => pick(first)}
-                      aria-label={`Select ${s.kind}, bars ${first} to ${first + s.bars - 1}`}
-                    >
-                      {meta.arrangement.section_kinds.find((k) => k.id === s.kind)?.label} · {first}
-                    </button>
-                  );
-                });
-              })()}
+              <span className="g-label">Sections</span>
+              <SectionStrip
+                meta={meta}
+                sections={arrangement.sections}
+                barW={BAR_W}
+                busy={p.busy}
+                smoothByDefault={!p.imported}
+                orderSlot={orderSlot}
+                onPick={pick}
+                onSaveMap={async (sections) => {
+                  setNote(null);
+                  try {
+                    const s = await api.setSections(p.songId, base.id, sections);
+                    p.onSong(s.takes);
+                  } catch (e) {
+                    p.onError(e);
+                    throw e;
+                  }
+                }}
+                onRearrange={async (order, smooth) => {
+                  setNote(null);
+                  try {
+                    const s = await api.rearrange(p.songId, base.id, { order, smooth });
+                    p.onSong(s.takes);
+                    setNote(smooth ? "Rebuilding the song in the new order, then smoothing each join." : "Rebuilt the song in the new order.");
+                  } catch (e) {
+                    p.onError(e);
+                  }
+                }}
+                onAdd={(after) => setAdding({ after, from: Math.max(0, after), fresh: true })}
+                onRemove={setRemoving}
+              />
             </div>
             {[
               ...meta.arrangement.lanes,
@@ -478,11 +690,13 @@ export default function Studio(p: Props) {
                       onClick={() => pick(i + 1)}
                     />
                   ))}
+                  {showHead && <span className="playhead" style={{ left: (curBar - 1) * BAR_W }} />}
                 </div>
               </div>
             ))}
           </div>
         </div>
+        <div ref={setOrderSlot} />
         <div className="row">
           <Field label="From bar" info={HELP.fromBar}>
             <input type="number" aria-label="From bar" min={1} max={total} value={start} onChange={(e) => { setStart(Math.max(1, Math.min(total, Number(e.target.value) || 1))); setAnchor(null); }} />
@@ -492,6 +706,56 @@ export default function Studio(p: Props) {
           </Field>
         </div>
         {anchor !== null && <p className="muted small">Tap the last bar of the selection.</p>}
+        {adding && (
+          <div className="add-section" role="group" aria-label="Add a section">
+            <p className="small">
+              <strong>Add a section {addedWhere}</strong>: the song gets {addedBars} bars
+              longer ({total} → {total + addedBars}).
+            </p>
+            <div className="row">
+              <Field label="Like" info={HELP.addSection}>
+                <select
+                  aria-label="Section to model it on"
+                  value={adding.from}
+                  onChange={(e) => setAdding({ ...adding, from: Number(e.target.value) })}
+                >
+                  {arrangement.sections.map((s, k) => (
+                    <option key={`${s.id}-${k}`} value={k}>
+                      {sectionLabel(s, meta)}, bars {arrangement.sections.slice(0, k).reduce((n, x) => n + x.bars, 1)}–
+                      {arrangement.sections.slice(0, k + 1).reduce((n, x) => n + x.bars, 0)} ({s.bars} bars)
+                    </option>
+                  ))}
+                </select>
+              </Field>
+              <Field label="Make it" info={HELP.addSection}>
+                <Seg
+                  value={adding.fresh ? "new" : "repeat"}
+                  options={[
+                    { id: "new", label: "New music" },
+                    { id: "repeat", label: "A repeat" },
+                  ]}
+                  onChange={(v) => setAdding({ ...adding, fresh: v === "new" })}
+                />
+              </Field>
+            </div>
+            <p className="muted small">
+              {adding.fresh
+                ? "The engine makes new bars in the same sound and groove, flowing from what comes before. It starts without vocals; add them with the vocal presets."
+                : "An exact copy of that section's audio, vocals included, with the joins smoothed."}
+            </p>
+            <div className="actions">
+              <button type="button" className="primary" disabled={p.busy || (adding.fresh && addedBars > studio.max_region_bars)} onClick={() => void addSection()}>
+                Add the section
+              </button>
+              <button type="button" onClick={() => setAdding(null)}>
+                Cancel
+              </button>
+            </div>
+            {adding.fresh && addedBars > studio.max_region_bars && (
+              <p className="small bad">New music is at most {studio.max_region_bars} bars at a time; pick a shorter section or a repeat.</p>
+            )}
+          </div>
+        )}
       </section>
 
       <section className="panel">
@@ -545,9 +809,6 @@ export default function Studio(p: Props) {
                 onChange={(e) => setPrompt(e.target.value)}
               />
             </Field>
-            <Field label="Versions to make" info={HELP.versions}>
-              <Seg value={count} options={[1, 2, 3, 4].map((n) => ({ id: n, label: String(n) }))} onChange={setCount} />
-            </Field>
           </>
         )}
         {preset.job === "vocal" && (
@@ -555,9 +816,6 @@ export default function Studio(p: Props) {
             <p className="muted small">
               Every section the selection touches is made again for this layer, over the beat{preset.layer !== "lead" ? " and the lead" : ""}, in the song's one voice.
             </p>
-            <Field label="Versions to make" info={HELP.versions}>
-              <Seg value={count} options={[1, 2, 3, 4].map((n) => ({ id: n, label: String(n) }))} onChange={setCount} />
-            </Field>
           </>
         )}
         {preset.job === "instrument" && (
@@ -578,9 +836,6 @@ export default function Studio(p: Props) {
               </select>
             </Field>
             <p className="muted small">It plays over the beat{base.lanes?.sample ? " and the sample" : ""} in the selected bars only.</p>
-            <Field label="Versions to make" info={HELP.versions}>
-              <Seg value={count} options={[1, 2, 3, 4].map((n) => ({ id: n, label: String(n) }))} onChange={setCount} />
-            </Field>
           </>
         )}
         {preset.job === "copy" && (
@@ -589,83 +844,34 @@ export default function Studio(p: Props) {
           </Field>
         )}
         <button type="button" className="primary big" disabled={typeof region === "string" || p.busy} onClick={() => void apply()}>
-          {p.busy && (preset.job === "repaint" || preset.job === "vocal" || preset.job === "instrument") ? "Making versions…" : applyLabel}
+          {p.busy && (preset.job === "repaint" || preset.job === "vocal" || preset.job === "instrument") ? "Applying…" : applyLabel}
         </button>
         {note && <p className="check ok">{note}</p>}
       </section>
 
-      <section className="panel" aria-label="Vocals and instrumental">
-        <Head title="Vocals and instrumental" info={HELP.splitVocals} />
-        {muted ? (
-          <>
-            <p className="check ok">
-              The vocals are muted in this version: its mix, stems and exports are the instrumental.
-            </p>
-            <div className="actions">
-              <a className="btn" href={api.exportUrl(p.songId, base.id, "wav")} download>
-                Export instrumental (WAV)
-              </a>
-              <button type="button" disabled={p.busy} onClick={() => void doUnmute()}>
-                Unmute vocals
-              </button>
-            </div>
-          </>
-        ) : (
-          <>
-            <p className="muted small">
-              {hasVocalLanes
-                ? "Mutes the Lead, Ad-libs and Vocalisms lanes. It makes a new version, so this one stays as it is."
-                : "Looks for singing inside the Music or Sample lane, moves it to Lead and Ad-libs lanes and mutes them. It makes a new version and needs the engine."}
-            </p>
-            <button type="button" disabled={p.busy} onClick={() => void doSplit()}>
-              Split vocals and mute
-            </button>
-          </>
-        )}
-      </section>
+      <StudioVocals
+        songId={p.songId}
+        meta={meta}
+        base={base}
+        sections={arrangement.sections}
+        busy={p.busy}
+        working={pending.some((t) => t.status !== "failed")}
+        onSong={p.onSong}
+        onError={p.onError}
+      />
 
-      <section className="panel">
-        <Head title="Your own lead" info={HELP.ownLead} />
-        <p className="muted small">
-          Upload a lead you recorded and place it on the bar grid. Then add ad-libs and vocalisms around it with the presets above.
-        </p>
-        <div className="row">
-          <select aria-label="Lead file" value={leadFile} onChange={(e) => setLeadFile(e.target.value)}>
-            <option value="">Choose a file…</option>
-            {leadAssets.map((a) => (
-              <option key={a.name} value={a.name}>
-                {a.name} ({a.duration_s.toFixed(1)} s)
-              </option>
-            ))}
-          </select>
-          <button type="button" onClick={() => fileRef.current?.click()}>
-            Upload…
-          </button>
-          <input
-            ref={fileRef}
-            type="file"
-            accept="audio/*,.wav,.flac,.mp3,.ogg"
-            hidden
-            aria-label="Upload a lead"
-            onChange={(e) => {
-              const f = e.target.files?.[0];
-              e.target.value = "";
-              if (f) void p.onUpload(f);
-            }}
-          />
-        </div>
-        <div className="row">
-          <Field label="Starts on bar" info={HELP.leadBar}>
-            <input type="number" aria-label="Lead starts on bar" min={1} max={total} value={leadBar} onChange={(e) => setLeadBar(Math.max(1, Math.min(total, Number(e.target.value) || 1)))} />
-          </Field>
-          <Field label="Level" info={HELP.leadLevel} hint={`${leadDb} dB`}>
-            <input type="range" aria-label="Lead level" min={-24} max={12} value={leadDb} onChange={(e) => setLeadDb(Number(e.target.value))} />
-          </Field>
-        </div>
-        <button type="button" disabled={!leadFile || p.busy} onClick={() => void placeLead()}>
-          Place the lead
-        </button>
-      </section>
+      <BringInVocals
+        songId={p.songId}
+        meta={meta}
+        base={base}
+        total={total}
+        assets={p.assets}
+        busy={p.busy}
+        working={pending.some((t) => t.status !== "failed")}
+        onUpload={p.onUpload}
+        onSong={p.onSong}
+        onError={p.onError}
+      />
 
       <section className="panel">
         <Head title="Beat switch" info={HELP.beatSwitch} />
@@ -748,71 +954,86 @@ export default function Studio(p: Props) {
         </section>
       )}
 
-      <section className="panel">
-        <Head title={`Versions of ${label(base)}`} about="these versions" info={HELP.versionsOf} />
-        {candidates.length === 0 && <p className="muted">Nothing yet. Pick a preset and press the button.</p>}
-        {compare && (
-          <AbPlayer songId={p.songId} version={p.version} a={base} b={compare} fromS={fromS} toS={toS} />
-        )}
-        {candidates.map((t) => (
-          <article key={t.id} className={`take ${t.rating ?? ""} ${t.status}`}>
-            <header>
-              <strong>Take {t.number}</strong>
-              <span className="muted small">
-                {t.edit?.label}, {t.edit && t.edit.start_bar === t.edit.end_bar ? `bar ${t.edit.start_bar}` : `bars ${t.edit?.start_bar}–${t.edit?.end_bar}`}
-              </span>
-              {t.status === "queued" && <span className="badge">Waiting</span>}
-              {t.status === "running" && (
-                <span className="badge running">
-                  {t.edit?.kind === "vocal" ? `Singing… ${t.edit.steps_done ?? 0}/${t.edit.steps_total ?? "?"}` : t.edit?.kind === "beat_switch" ? "Making the new beat…" : "Repainting…"}
-                </span>
-              )}
-              {t.status === "processing" && <span className="badge running">Splicing…</span>}
-              {t.status === "failed" && <span className="badge bad">Failed</span>}
-              {t.rating === "keep" && <span className="badge keep">Kept</span>}
-            </header>
-            {t.status === "failed" && <p className="error">{t.error}</p>}
-            {(t.status === "queued" || t.status === "running" || t.status === "processing") && <div className="bar" aria-hidden />}
-            {t.status === "ok" && (
-              <>
-                {t.edit?.prompt && <p className="muted small">{t.edit.prompt}</p>}
-                {t.edit && t.edit.kind === "repaint" && (t.edit.timing_match ?? 0) > 0 && (
-                  <p className="muted small">
-                    Matched level {t.edit.gain_db ?? 0} dB
-                    {t.edit.shift_ms ? `, timing moved ${t.edit.shift_ms} ms` : ", timing already on the grid"}.
-                  </p>
-                )}
-                {t.edit?.failed && t.edit.failed.length > 0 && (
-                  <p className="check drift">
-                    ⚠ {t.edit.failed.length} part{t.edit.failed.length > 1 ? "s" : ""} could not be made: {t.edit.failed.map((f) => f.step).join("; ")}
-                  </p>
-                )}
-                {t.edit?.length_note && <p className="check drift">⚠ {t.edit.length_note}</p>}
-                {t.edit && t.edit.removed.length > 0 && <p className="check drift">Removed from your description: {t.edit.removed.join(", ")}</p>}
-                <div className="actions">
-                  <button type="button" className={compare?.id === t.id ? "on" : ""} onClick={() => setCompareId(t.id)}>
-                    Compare
-                  </button>
-                  <button type="button" className={t.rating === "keep" ? "on" : ""} onClick={() => p.onRate(t.id, t.rating === "keep" ? null : "keep")}>
-                    {t.rating === "keep" ? "Kept ✓" : "Keep"}
-                  </button>
-                  <button type="button" onClick={() => p.onRate(t.id, "discard")}>
-                    Discard
-                  </button>
-                  <button type="button" onClick={() => setBaseId(t.id)}>
-                    Edit this one
-                  </button>
-                </div>
-              </>
-            )}
-            {t.status !== "queued" && t.status !== "running" && t.status !== "processing" && (
-              <button type="button" className="link danger" onClick={() => p.onDelete(t.id)}>
-                Delete take
-              </button>
-            )}
-          </article>
-        ))}
-      </section>
+      {removing !== null && arrangement.sections[removing] && (
+        <Confirm
+          title="Remove this section?"
+          yes="Remove"
+          onYes={() => void removeSection(removing)}
+          onNo={() => setRemoving(null)}
+        >
+          <p>
+            The <strong>{sectionWhat(removing)}</strong> comes out of the song, which gets {arrangement.sections[removing].bars} bars
+            shorter ({total} → {total - arrangement.sections[removing].bars}).{" "}
+            {p.imported ? "The two sides are joined with a short crossfade." : "The join is smoothed."}
+          </p>
+          <p className="muted">Undo under Song brings it back.</p>
+        </Confirm>
+      )}
+      <div className="transport" role="group" aria-label="Song player">
+        <audio
+          ref={audioRef}
+          preload="auto"
+          src={api.audioUrl(p.songId, base.id, audioVersion)}
+          onLoadedMetadata={(e) => {
+            const el = e.currentTarget;
+            setDur(el.duration || 0);
+            if (posRef.current > 0 && posRef.current < el.duration) el.currentTime = posRef.current;
+            else setPos(0);
+            if (resumeRef.current) void el.play().catch(() => undefined);
+            resumeRef.current = false;
+          }}
+          onPlay={() => setPlaying(true)}
+          onPause={() => setPlaying(false)}
+          onEnded={() => setPlaying(false)}
+          onSeeked={(e) => setPos(e.currentTarget.currentTime)}
+        />
+        <div className="t-buttons">
+          <button type="button" aria-label="Previous section" title="Previous section (Shift+←)" onClick={prevSection}>
+            <Icon name="prev" />
+          </button>
+          <button type="button" aria-label="Back one bar" title="Back one bar (←)" onClick={backBar}>
+            <Icon name="back" />
+          </button>
+          <button
+            type="button"
+            className="primary t-play"
+            aria-label={playing ? "Pause song" : "Play song"}
+            title={`${playing ? "Pause" : "Play"} (Space)`}
+            onClick={playPause}
+          >
+            <Icon name={playing ? "pause" : "play"} />
+          </button>
+          <button type="button" aria-label="Forward one bar" title="Forward one bar (→)" onClick={fwdBar}>
+            <Icon name="fwd" />
+          </button>
+          <button type="button" aria-label="Next section" title="Next section (Shift+→)" onClick={nextSection}>
+            <Icon name="next" />
+          </button>
+        </div>
+        <div className="t-where" aria-live="off">
+          <strong>Bar {Math.floor(curBar)}</strong>
+          <span className="muted small">{hereLabel}</span>
+        </div>
+        <input
+          type="range"
+          className="t-seek"
+          aria-label="Position in the song"
+          min={0}
+          max={dur || 0}
+          step={0.01}
+          value={Math.min(pos, dur || 0)}
+          onChange={(e) => seekS(Number(e.target.value))}
+        />
+        <span className="muted small t-time">
+          {clock(pos)} / {clock(dur)}
+        </span>
+        <label className="muted small t-loop">
+          <input type="checkbox" checked={loopSel} onChange={(e) => setLoopSel(e.target.checked)} /> Loop {regionText}
+        </label>
+        <span className="muted small t-ver" title="The player plays the song as it is now, with every edit">
+          {songName(base)}
+        </span>
+      </div>
     </div>
   );
 }

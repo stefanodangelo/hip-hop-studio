@@ -51,29 +51,48 @@ with sync_playwright() as p:
 
     # Studio: move backing to Vocalisms in the verse, no AI
     pg.get_by_role("button", name="Edit", exact=True).click()
-    pg.get_by_text("Version to edit").first.wait_for()
+    pg.get_by_text("Select bars").first.wait_for()
     pg.get_by_role("button", name="Select verse, bars 5 to 12").click()
     pg.select_option("select[aria-label='Move to lane']", "vocalisms")
     pg.get_by_role("button", name="Move bars 5–12").click()
-    pg.get_by_text("as a new take").first.wait_for(timeout=60000)
+    pg.get_by_text("in bars 5–12.").first.wait_for(timeout=60000)
 
-    # Split vocals and mute: a new version whose mix and export are the instrumental
-    pg.get_by_role("button", name="Split vocals and mute").click()
-    pg.get_by_text("Making a version with the vocals muted").wait_for(timeout=30000)
+    # Vocals switch, in place: off, the song's mix and export are the instrumental; no new version
+    vox = pg.get_by_role("region", name="Vocals")
+    switch = vox.get_by_role("switch", name="Vocals on")
+    assert switch.is_checked()
+    edits = pg.locator(".history > span").count()
+    vox.locator("label.switch").click()
+    vox.get_by_text("The vocals are off").wait_for(timeout=30000)
+    assert not switch.is_checked()
+    assert pg.locator(".history > span").count() == edits, "a switch, not an edit"
+    assert "-novox" in pg.locator(".transport audio").get_attribute("src")
+    href = vox.get_by_role("link", name="Export instrumental (WAV)").get_attribute("href")
+    assert "instrumental" in pg.request.get(BASE + href).headers["content-disposition"]
+    pg.screenshot(path="/tmp/e2b_instrumental.png", full_page=True)
+    # the song card in Arrange is the muted song now, with its badge
+    pg.get_by_role("button", name="Arrange", exact=True).click()
+    assert pg.get_by_text("Instrumental", exact=True).count() >= 1
+    pg.get_by_role("button", name="Edit", exact=True).click()
+    vox.locator("label.switch").click()
+    vox.get_by_text("include the vocals").wait_for(timeout=30000)
+
+    # Generate vocals from lyrics: one box per section, the verse prefilled from the plan
+    verse = vox.get_by_label("Lyrics, Verse bars 5 to 12")
+    assert verse.input_value() == "first line\nsecond line", verse.input_value()
+    assert vox.get_by_label("Lyrics, Intro bars 1 to 4").input_value() == ""
+    vox.get_by_label("Lyrics, Hook bars 13 to 20").fill("hook line one\nhook line two")
+    vox.get_by_role("button", name="Same words as Verse, bars 5").click()  # the second verse
+    assert vox.get_by_label("Lyrics, Verse bars 21 to 28").input_value() == "first line\nsecond line"
+    pg.screenshot(path="/tmp/e2c_lyrics.png", full_page=True)
+    vox.get_by_role("button", name="Generate vocals again").click()
+    vox.get_by_text("Singing 3 sections").wait_for(timeout=30000)
     pg.wait_for_function(
-        "[...document.querySelectorAll('.studio article.take')].some(a => a.innerText.includes('Vocals split and muted') && a.querySelector('.actions'))",
+        "document.querySelector('.history').innerText.includes('Vocals from your lyrics') && !document.querySelector('.pending')",
         timeout=180000,
     )
-    pg.select_option("select[aria-label='Version to edit']", label=pg.locator("select[aria-label='Version to edit'] option", has_text="vocals muted").first.inner_text())
-    pg.get_by_text("its mix, stems and exports are the instrumental").wait_for()
-    assert pg.get_by_role("link", name="Export instrumental (WAV)").is_visible()
-    href = pg.get_by_role("link", name="Export instrumental (WAV)").get_attribute("href")
-    assert "instrumental" in pg.request.get(BASE + href).headers["content-disposition"]
-    assert pg.get_by_text("Instrumental", exact=True).count() >= 1  # the badge on the song take
-    pg.screenshot(path="/tmp/e2b_instrumental.png", full_page=True)
-    pg.get_by_role("button", name="Unmute vocals").click()
-    pg.get_by_text("Made a version with the vocals playing again").wait_for(timeout=30000)
-    pg.select_option("select[aria-label='Version to edit']", index=0)
+    assert vox.get_by_label("Lyrics, Hook bars 13 to 20").input_value() == "hook line one\nhook line two"
+    assert vox.get_by_role("switch", name="Vocals on").is_checked()
 
     # Beat switch at bar 21 to boom bap, a different tempo
     pg.fill("input[aria-label='Switch from bar']", "21")
@@ -81,10 +100,7 @@ with sync_playwright() as p:
     assert pg.input_value("input[aria-label='Switch BPM']") == "90"
     pg.get_by_role("button", name="Switch the beat at bar 21").click()
     pg.get_by_text("Making the new beat from bar 21").wait_for(timeout=30000)
-    pg.wait_for_function(
-        "[...document.querySelectorAll('.studio article.take')].some(a => a.innerText.includes('Beat switch') && a.querySelector('.actions'))",
-        timeout=180000,
-    )
+    pg.wait_for_function("document.querySelector('.history').innerText.includes('Beat switch')", timeout=180000)
     pg.screenshot(path="/tmp/e3_switch.png", full_page=True)
 
     # The switched version shows its tempo change and checks the new beat on its own

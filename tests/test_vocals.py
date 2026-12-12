@@ -459,3 +459,94 @@ def test_lane_levels_change_the_render_and_not_the_lanes(ctx):
     d1, sr = sf.read(io.BytesIO(r1.content), always_2d=True)
     d2, _ = sf.read(io.BytesIO(r2.content), always_2d=True)
     assert d1.shape == d2.shape
+
+
+# ---- lyrics from the Studio, and the vocals switch -------------------------------------------------
+
+
+def test_studio_lyrics_decide_where_the_lead_sings(ctx):
+    client, ace = ctx
+    # the plan has the lead off everywhere and only the brief's ad-libs layer on
+    sid, base = vocal_song(client, lead=(), adlibs=(2,), oohs=(), layers=("adlibs",))
+    secs = client.get(f"/api/projects/{sid}").json()["arrangement"]["sections"]
+    lyrics = {secs[1]["id"]: "first verse line\nsecond verse line", secs[2]["id"]: "the hook  "}
+    before = len(ace.state.fake["submitted"])
+    song = make_vocals(client, sid, base["id"], lyrics=lyrics)
+    take = newest(song, base["id"])
+    assert take["status"] == "ok", take["error"]
+    assert take["edit"]["label"] == "Vocals from your lyrics"
+    # what was sung is kept on the take, trimmed, so the Studio shows it next time
+    assert take["lyrics"] == {secs[1]["id"]: lyrics[secs[1]["id"]], secs[2]["id"]: "the hook"}
+
+    jobs = ace.state.fake["submitted"][before:]
+    leads = [j for j in jobs if j["track_name"] == "vocals"]
+    assert [j["lyrics"] for j in leads] == [
+        "[Verse]\nfirst verse line\nsecond verse line",
+        "[Chorus]\nthe hook",
+    ]
+    assert any(j["track_name"] == "backing_vocals" for j in jobs)  # ad-libs still follow the plan
+    lead, sr = lane_audio(client, sid, take, "lead")
+    assert energy(lead, sr, 5, 20) > 0.01
+    assert energy(lead, sr, 21, 28) < 1e-4  # no words, no lead
+    # the plan in the Arrange step is not changed by the Studio
+    after = client.get(f"/api/projects/{sid}").json()["arrangement"]["sections"]
+    assert after[1]["vocals"]["lead"]["lyrics"] == ""
+
+
+def test_studio_lyrics_are_carried_to_later_edits_and_refused_when_empty(ctx):
+    client, _ = ctx
+    sid, base = vocal_song(client, lead=(), adlibs=(), oohs=(), layers=("lead",))
+    url = f"/api/projects/{sid}/takes/{base['id']}/vocals"
+    secs = client.get(f"/api/projects/{sid}").json()["arrangement"]["sections"]
+    empty = client.post(url, json={"lyrics": {secs[1]["id"]: "   "}})
+    assert empty.status_code == 409 and "at least one section" in empty.text
+    stranger = client.post(url, json={"lyrics": {"nope": "words"}})
+    assert stranger.status_code == 409
+    song = make_vocals(client, sid, base["id"], lyrics={secs[2]["id"]: "hook words"})
+    take = newest(song, base["id"])
+    r = client.put(f"/api/projects/{sid}/takes/{take['id']}/vocals/on", json={"on": False})
+    assert r.status_code == 200
+    client.post(
+        f"/api/projects/{sid}/takes/{take['id']}/vocals/clear",
+        json={"layer": "lead", "start_bar": 1, "end_bar": 2},
+    )
+    cleared = newest(wait_ok(client, sid), take["id"])
+    assert cleared["lyrics"] == {secs[2]["id"]: "hook words"}
+    assert cleared["muted"] == ["adlibs", "lead", "vocalisms"]  # the switch rides along to edits
+
+
+def test_new_vocals_are_heard_even_over_a_version_with_vocals_off(ctx):
+    client, _ = ctx
+    sid, base = vocal_song(client, lead=(1,), adlibs=(), oohs=(), layers=("lead",))
+    first = newest(make_vocals(client, sid, base["id"]), base["id"])
+    client.put(f"/api/projects/{sid}/takes/{first['id']}/vocals/on", json={"on": False})
+    secs = client.get(f"/api/projects/{sid}").json()["arrangement"]["sections"]
+    again = newest(
+        make_vocals(client, sid, first["id"], lyrics={secs[1]["id"]: "new words"}), first["id"]
+    )
+    assert again["status"] == "ok", again["error"]
+    assert again["muted"] == []
+
+
+def test_the_vocals_switch_needs_vocal_lanes(ctx):
+    client, _ = ctx
+    sid, base = vocal_song(client)  # a beat take: no vocal lanes yet
+    r = client.put(f"/api/projects/{sid}/takes/{base['id']}/vocals/on", json={"on": False})
+    assert r.status_code == 409 and "no vocals" in r.text
+
+
+def test_generating_again_from_lyrics_leaves_no_old_vocals_behind(ctx):
+    client, _ = ctx
+    sid, base = vocal_song(client, lead=(), adlibs=(), oohs=(), layers=("lead",))
+    secs = client.get(f"/api/projects/{sid}").json()["arrangement"]["sections"]
+    both = {secs[1]["id"]: "verse words", secs[2]["id"]: "hook words"}
+    first = newest(make_vocals(client, sid, base["id"], lyrics=both), base["id"])
+    lead, sr = lane_audio(client, sid, first, "lead")
+    assert energy(lead, sr, 5, 12) > 0.01
+    again = newest(
+        make_vocals(client, sid, first["id"], lyrics={secs[2]["id"]: "new hook"}), first["id"]
+    )
+    assert again["status"] == "ok", again["error"]
+    lead, sr = lane_audio(client, sid, again, "lead")
+    assert energy(lead, sr, 5, 12) < 1e-4  # the verse was emptied, so its old lead is gone
+    assert energy(lead, sr, 13, 20) > 0.01

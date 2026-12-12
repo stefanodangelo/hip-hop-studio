@@ -228,9 +228,9 @@ export default function ArrangementEditor({
           >
             + Section
           </button>
-          <span className={`muted small ${total < 4 || total > 128 ? "bad" : ""}`}>
+          <span className={`muted small ${total < 4 || total > meta.arrangement.max_total_bars ? "bad" : ""}`}>
             {total} bars · {Math.round((total * BEATS * 60) / bpm)} s at {bpm} BPM
-            {total > 0 && (total < 4 || total > 128) ? " (must be 4 to 128)" : ""}
+            {total > 0 && (total < 4 || total > meta.arrangement.max_total_bars) ? ` (must be 4 to ${meta.arrangement.max_total_bars})` : ""}
           </span>
         </div>
         <p className="muted small">

@@ -17,17 +17,27 @@ from .access import token_guard
 from .config import REPO_ROOT, Settings
 from .draft import DraftService
 from .engine_manager import EngineManager
-from .engines import AceStepEngine, ComfyClient, ComfyEngine, Engine, MiniMaxEngine
+from .engines import (
+    AceStepEngine,
+    ComfyClient,
+    ComfyEngine,
+    Engine,
+    MiniMaxEngine,
+    SeparatorEngine,
+)
 from .engines.process import ManagedProcess, acestep_process, comfy_process
+from .importer import ImportService
 from .jobs import JobSpec, JobType
 from .metrics import gpu_info, read_vram_used_mib
 from .projects import ProjectStore
 from .queue import JobQueue
 from .routes import build_router
 from .sample_service import SampleService
+from .separate import Separation
 from .sketch import SketchService
 from .songrender import SongRenderer
 from .studio import StudioService
+from .vocal_import import VocalImportService
 from .vocals import VocalService
 
 
@@ -80,6 +90,7 @@ def create_app(
             "comfyui": ComfyEngine(ComfyClient(settings.comfy_url), settings),
             "acestep-api": AceStepEngine(settings),
             "minimax-api": MiniMaxEngine(settings),
+            "separator": SeparatorEngine(settings),
         }
     if processes is None:
         processes = {}
@@ -100,6 +111,8 @@ def create_app(
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         yield
         samples.close()
+        importer.close()
+        vocal_import.close()
         vocals.close()
         service.close()
         jobs.close()
@@ -120,8 +133,24 @@ def create_app(
     vocals = VocalService(studio, settings)
     samples = SampleService(service, renderer, settings)
     DraftService(service, settings)
+    separation = Separation(service, settings)
+    importer = ImportService(studio, separation)
+    vocal_import = VocalImportService(studio, separation)
     app.include_router(
-        build_router(store, service, manager, backend, studio, renderer, vocals, settings, samples)
+        build_router(
+            store,
+            service,
+            manager,
+            backend,
+            studio,
+            renderer,
+            vocals,
+            settings,
+            samples,
+            importer,
+            separation,
+            vocal_import,
+        )  # fmt: skip
     )
     app.state.store, app.state.service, app.state.manager = store, service, manager
     app.state.studio, app.state.vocals, app.state.samples = studio, vocals, samples

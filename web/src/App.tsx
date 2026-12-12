@@ -40,6 +40,7 @@ export default function App() {
   const [assets, setAssets] = useState<Asset[]>([]);
   const [savedVersion, setSavedVersion] = useState("0");
   const [playhead, setPlayhead] = useState<number | null>(null);
+  const [view, setView] = useState<"make" | "edit">("make");
 
   const arrDirty = useRef(false);
   const latestArr = useRef<{ id: string; arr: Arrangement } | null>(null);
@@ -299,7 +300,19 @@ export default function App() {
   ];
   const firstNext = states.indexOf("next");
   if (firstNext >= 0) states[firstNext] = "now";
-  const go = (id: string) => document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" });
+  const editing = view === "edit" && hasSong;
+  const go = (id: string) => {
+    setView("make");
+    // after switching back from Edit the section has to render before it can be scrolled to
+    window.setTimeout(() => document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" }), editing ? 50 : 0);
+  };
+  const goStep = (i: number) => {
+    if (i === 0) setPane("brief");
+    else if (i === 3) {
+      setView("edit");
+      window.scrollTo({ top: 0 });
+    } else go(["", "step-takes", "step-arrange", "", "song-takes"][i]);
+  };
 
   const closePane = () => setPane(null);
   const openNew = () => {
@@ -485,11 +498,40 @@ export default function App() {
           </div>
         ) : (
           <div className="workspace">
-            <Stepper
-              states={states}
-              onGo={(i) => (i === 0 ? setPane("brief") : go(["", "step-takes", "step-arrange", "step-edit", "song-takes"][i]))}
-            />
+            <Stepper states={states} current={editing ? 3 : null} onGo={goStep} />
 
+            {editing && arr ? (
+              <section className="step" id="step-edit" aria-label="Edit">
+                <div className="step-head">
+                  <Head title="Edit" info={HELP.edit} />
+                  <span className="spacer" />
+                  <button type="button" onClick={() => go("step-arrange")}>
+                    Back to Arrange
+                  </button>
+                </div>
+                {!meta.features.studio ? (
+                  <p className="locked muted">The Studio is turned off on this server.</p>
+                ) : (
+                  <Studio
+                    songId={song.id}
+                    meta={meta}
+                    takes={takes}
+                    arrangement={arr}
+                    bpm={brief.bpm}
+                    version={savedVersion}
+                    busy={active}
+                    assets={assets}
+                    onUpload={(f) => upload(f, "vocal")}
+                    onSong={setTakes}
+                    onArrangement={editArr}
+                    onRate={(id, r) => void mutate(api.rate(song.id, id, r))}
+                    onDelete={(id) => void mutate(api.deleteTake(song.id, id))}
+                    onError={fail}
+                  />
+                )}
+              </section>
+            ) : (
+            <>
             <section className="step" id="step-takes" aria-label="Takes">
               <div className="step-head">
                 <Head title="Takes" info={HELP.takeList} />
@@ -576,31 +618,16 @@ export default function App() {
               )}
             </section>
 
-            <section className="step" id="step-edit" aria-label="Edit">
-              <div className="step-head">
-                <Head title="Edit" info={HELP.edit} />
+            {hasSong && (
+              <div className="open-studio">
+                <button type="button" className="primary big" onClick={() => goStep(3)}>
+                  Open the Studio to edit
+                </button>
+                <p className="muted small">Change bars, split the vocals, switch the beat.</p>
               </div>
-              {!hasSong || !arr || !meta.features.studio ? (
-                <p className="locked muted">Edit unlocks when a song take is ready. Change bars, split the vocals, switch the beat.</p>
-              ) : (
-                <Studio
-                  songId={song.id}
-                  meta={meta}
-                  takes={takes}
-                  arrangement={arr}
-                  bpm={brief.bpm}
-                  version={savedVersion}
-                  busy={active}
-                  assets={assets}
-                  onUpload={(f) => upload(f, "vocal")}
-                  onSong={setTakes}
-                  onArrangement={editArr}
-                  onRate={(id, r) => void mutate(api.rate(song.id, id, r))}
-                  onDelete={(id) => void mutate(api.deleteTake(song.id, id))}
-                  onError={fail}
-                />
-              )}
-            </section>
+            )}
+            </>
+            )}
           </div>
         )}
       </main>

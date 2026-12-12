@@ -6,16 +6,25 @@ export type StepState = "done" | "now" | "next" | "locked";
 const NAMES = ["Brief", "Takes", "Arrange", "Edit", "Export"];
 
 /** Where the song is. A step opens when the one before it has something to build on. */
-export default function Stepper({ states, onGo }: { states: StepState[]; onGo: (i: number) => void }) {
+export default function Stepper({
+  states,
+  current = null,
+  onGo,
+}: {
+  states: StepState[];
+  /** The step whose own screen is showing, if any (Edit has one). */
+  current?: number | null;
+  onGo: (i: number) => void;
+}) {
   return (
     <nav className="stepper" aria-label="Progress">
       {NAMES.map((n, i) => (
         <button
           key={n}
           type="button"
-          className={`step-chip ${states[i]}`}
+          className={`step-chip ${states[i]} ${current === i ? "here" : ""}`}
           disabled={states[i] === "locked"}
-          aria-current={states[i] === "now" ? "step" : undefined}
+          aria-current={current === i ? "page" : current === null && states[i] === "now" ? "step" : undefined}
           onClick={() => onGo(i)}
         >
           <span className="step-mark" aria-hidden>

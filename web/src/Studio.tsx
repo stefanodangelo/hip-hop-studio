@@ -3,7 +3,7 @@ import { api } from "./api";
 import { makeEvent } from "./Arrangement";
 import { Field, Head, Seg } from "./controls";
 import { HELP } from "./help";
-import { barStartS } from "./tempo";
+import { barAtS, barStartS } from "./tempo";
 import type { AnyLane, ArrEvent, Arrangement as Arr, Asset, Meta, SwitchBody, Take, VocalLane } from "./types";
 
 const laneName = (id: string, meta: Meta) =>
@@ -11,6 +11,28 @@ const laneName = (id: string, meta: Meta) =>
   (id === "sample" ? "Sample" : meta.instruments.find((i) => `inst_${i.id}` === id)?.label ?? id);
 
 const BAR_W = 30;
+
+const clock = (s: number) => {
+  const t = Math.max(0, Math.floor(s));
+  return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, "0")}`;
+};
+
+/** Small transport icons, drawn so they look the same on every system (no emoji fallback). */
+function Icon({ name }: { name: "play" | "pause" | "prev" | "next" | "back" | "fwd" }) {
+  const d = {
+    play: "M7 4.5v15l12-7.5z",
+    pause: "M6.5 4.5h4v15h-4zM13.5 4.5h4v15h-4z",
+    prev: "M5 5h2.5v14H5zM19 5v14L8.5 12z",
+    next: "M16.5 5H19v14h-2.5zM5 5v14l10.5-7z",
+    back: "M12 6v12L3.5 12zM20.5 6v12L12 12z",
+    fwd: "M12 6v12l8.5-6zM3.5 6v12L12 12z",
+  }[name];
+  return (
+    <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden focusable="false">
+      <path d={d} fill="currentColor" />
+    </svg>
+  );
+}
 
 type Preset = Meta["studio"]["presets"][number];
 
@@ -55,10 +77,13 @@ type PlayerProps = {
   b: Take;
   fromS: number;
   toS: number;
+  /** Bumped by the song player when it starts, so only one thing plays at a time. */
+  stop: number;
+  onPlay: () => void;
 };
 
 /** Plays the selected bars of two versions in a loop and switches between them in place. */
-function AbPlayer({ songId, version, a, b, fromS, toS }: PlayerProps) {
+function AbPlayer({ songId, version, a, b, fromS, toS, stop, onPlay }: PlayerProps) {
   const refA = useRef<HTMLAudioElement>(null);
   const refB = useRef<HTMLAudioElement>(null);
   const [side, setSide] = useState<"A" | "B">("B");
@@ -76,6 +101,12 @@ function AbPlayer({ songId, version, a, b, fromS, toS }: PlayerProps) {
     setPlaying(false);
   }, [a.id, b.id, fromS, toS, version]);
 
+  useEffect(() => {
+    refA.current?.pause();
+    refB.current?.pause();
+    setPlaying(false);
+  }, [stop]);
+
   const toggle = () => {
     const el = cur();
     if (!el) return;
@@ -84,6 +115,7 @@ function AbPlayer({ songId, version, a, b, fromS, toS }: PlayerProps) {
       setPlaying(false);
     } else {
       if (el.currentTime < fromS || el.currentTime >= toS) el.currentTime = fromS;
+      onPlay();
       void el.play();
       setPlaying(true);
     }
@@ -176,6 +208,39 @@ export default function Studio(p: Props) {
   const [moveFrom, setMoveFrom] = useState<VocalLane>("adlibs");
   const [moveTo, setMoveTo] = useState<VocalLane>("vocalisms");
   const fileRef = useRef<HTMLInputElement>(null);
+  // the song player pinned to the bottom of the screen: it plays the version being edited
+  const audioRef = useRef<HTMLAudioElement>(null);
+  const gridRef = useRef<HTMLDivElement>(null);
+  const keysRef = useRef<(e: KeyboardEvent) => void>(() => undefined);
+  const [playing, setPlaying] = useState(false);
+  const [pos, setPos] = useState(0);
+  const [dur, setDur] = useState(0);
+  const [loopSel, setLoopSel] = useState(false);
+  const [abStop, setAbStop] = useState(0);
+  const posRef = useRef(0);
+  posRef.current = pos;
+  const loopRef = useRef<{ from: number; to: number } | null>(null);
+
+  // follow the audio smoothly while it plays; timeupdate alone moves the playhead in jumps
+  useEffect(() => {
+    if (!playing) return;
+    let id = 0;
+    const step = () => {
+      const el = audioRef.current;
+      const loop = loopRef.current;
+      if (el && loop && el.currentTime >= loop.to) el.currentTime = loop.from;
+      if (el) setPos(el.currentTime);
+      id = requestAnimationFrame(step);
+    };
+    id = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(id);
+  }, [playing]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => keysRef.current(e);
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
 
   // the version being edited stays put: new edits finishing must not become the default
   const original = [...songTakes].reverse().find((t) => !t.parent) ?? songTakes[songTakes.length - 1] ?? null;
@@ -184,6 +249,20 @@ export default function Studio(p: Props) {
     if (!baseId && original) setBaseId(original.id);
   }, [baseId, original]);
   const preset = studio.presets.find((x) => x.id === presetId) ?? studio.presets[0];
+
+  // a new version to edit is a new file: stop, and pick up at the same place when it loads
+  useEffect(() => {
+    setPlaying(false);
+  }, [base?.id, p.version]);
+
+  // keep the playhead in view on a long song
+  const headBar = Math.floor(barAtS(base?.tempo_map, p.bpm, pos) + 1e-6);
+  useEffect(() => {
+    const wrap = gridRef.current;
+    if (!playing || !wrap) return;
+    const x = (headBar - 1) * BAR_W;
+    if (x < wrap.scrollLeft || x > wrap.scrollLeft + wrap.clientWidth - 86 - 3 * BAR_W) wrap.scrollLeft = Math.max(0, x - 2 * BAR_W);
+  }, [headBar, playing]);
 
   useEffect(() => {
     if (preset.job === "clear") {
@@ -387,12 +466,76 @@ export default function Studio(p: Props) {
       p.onError(e);
     }
   };
+  const map = base.tempo_map;
+  // the epsilon keeps a seek to a bar line from reading as the end of the bar before
+  const curBar = Math.min(total + 0.999, barAtS(map, p.bpm, pos) + 1e-6);
+  const sectionStarts = (() => {
+    let b = 1;
+    return arrangement.sections.map((s) => {
+      const first = b;
+      b += s.bars;
+      return { first, kind: s.kind };
+    });
+  })();
+  const here = [...sectionStarts].reverse().find((s) => s.first <= curBar);
+  const hereLabel = here ? meta.arrangement.section_kinds.find((k) => k.id === here.kind)?.label ?? here.kind : "";
+  const selFromS = barStartS(map, p.bpm, shown.start);
+  const selToS = barStartS(map, p.bpm, shown.end + 1);
+  loopRef.current = loopSel ? { from: selFromS, to: selToS } : null;
+
+  const seekS = (s: number) => {
+    const el = audioRef.current;
+    const t = Math.max(0, Math.min(dur || s, s));
+    if (el) el.currentTime = t;
+    setPos(t);
+  };
+  const seekBar = (bar: number) => seekS(barStartS(map, p.bpm, Math.max(1, Math.min(total, bar))));
+  const playPause = () => {
+    const el = audioRef.current;
+    if (!el) return;
+    if (!el.paused) {
+      el.pause();
+      return;
+    }
+    if (loopSel && (el.currentTime < selFromS || el.currentTime >= selToS)) seekS(selFromS);
+    else if (dur && el.currentTime >= dur - 0.05) seekS(0);
+    void el.play().catch(p.onError);
+  };
+  // a press just after a bar or section line goes to the one before, like a CD player
+  const backBar = () => seekBar(Math.max(1, Math.ceil(curBar - 1.1)));
+  const fwdBar = () => {
+    if (Math.floor(curBar) < total) seekBar(Math.floor(curBar) + 1);
+  };
+  const prevSection = () => seekBar([...sectionStarts].reverse().find((s) => s.first < curBar - 0.1)?.first ?? 1);
+  const nextSection = () => {
+    const next = sectionStarts.find((s) => s.first > curBar + 0.001);
+    if (next) seekBar(next.first);
+  };
+  keysRef.current = (e: KeyboardEvent) => {
+    const t = e.target as HTMLElement | null;
+    if (e.ctrlKey || e.metaKey || e.altKey || (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)))) return;
+    if (e.key === " ") {
+      if (t?.tagName === "BUTTON" || t?.tagName === "A") return; // Space presses the focused button
+      e.preventDefault();
+      playPause();
+    } else if (e.key === "ArrowLeft") {
+      e.preventDefault();
+      if (e.shiftKey) prevSection();
+      else backBar();
+    } else if (e.key === "ArrowRight") {
+      e.preventDefault();
+      if (e.shiftKey) nextSection();
+      else fwdBar();
+    }
+  };
+  const showHead = playing || pos > 0;
+
   const switches = base.tempo_map && base.tempo_map.length > 1 ? base.tempo_map.slice(1).map(([bar]) => bar) : [];
   const parent = base.parent ? byId.get(base.parent) : undefined;
   const inSel = (bar: number) => bar >= shown.start && bar <= shown.end;
 
   return (
-    <div className="studio">
+    <div className="studio with-transport">
       <section className="panel">
         <div className="row-head">
           <Head title="Version to edit" info={HELP.versionToEdit} />
@@ -436,8 +579,30 @@ export default function Studio(p: Props) {
             }}
           />
         </div>
-        <div className="gridwrap">
+        <div className="gridwrap" ref={gridRef}>
           <div className="grid" style={{ width: total * BAR_W + 86 }}>
+            <div className="g-row g-ruler">
+              <span className="g-label">Play from</span>
+              <div className="g-cells" style={{ width: total * BAR_W }}>
+                {Array.from({ length: total }, (_, i) => (
+                  <button
+                    type="button"
+                    key={i}
+                    className={`g-tick ${(i + 1) % 4 === 1 ? "phrase" : ""}`}
+                    style={{ width: BAR_W }}
+                    aria-label={`Play from bar ${i + 1}`}
+                    title={`Play from bar ${i + 1}`}
+                    onClick={() => {
+                      seekBar(i + 1);
+                      if (audioRef.current?.paused) playPause();
+                    }}
+                  >
+                    {(i + 1) % 4 === 1 ? i + 1 : ""}
+                  </button>
+                ))}
+                {showHead && <span className="playhead" style={{ left: (curBar - 1) * BAR_W }} />}
+              </div>
+            </div>
             <div className="g-row g-sections">
               <span className="g-label" />
               {(() => {
@@ -478,6 +643,7 @@ export default function Studio(p: Props) {
                       onClick={() => pick(i + 1)}
                     />
                   ))}
+                  {showHead && <span className="playhead" style={{ left: (curBar - 1) * BAR_W }} />}
                 </div>
               </div>
             ))}
@@ -752,7 +918,16 @@ export default function Studio(p: Props) {
         <Head title={`Versions of ${label(base)}`} about="these versions" info={HELP.versionsOf} />
         {candidates.length === 0 && <p className="muted">Nothing yet. Pick a preset and press the button.</p>}
         {compare && (
-          <AbPlayer songId={p.songId} version={p.version} a={base} b={compare} fromS={fromS} toS={toS} />
+          <AbPlayer
+            songId={p.songId}
+            version={p.version}
+            a={base}
+            b={compare}
+            fromS={fromS}
+            toS={toS}
+            stop={abStop}
+            onPlay={() => audioRef.current?.pause()}
+          />
         )}
         {candidates.map((t) => (
           <article key={t.id} className={`take ${t.rating ?? ""} ${t.status}`}>
@@ -813,6 +988,73 @@ export default function Studio(p: Props) {
           </article>
         ))}
       </section>
+
+      <div className="transport" role="group" aria-label="Song player">
+        <audio
+          ref={audioRef}
+          preload="auto"
+          src={api.audioUrl(p.songId, base.id, p.version)}
+          onLoadedMetadata={(e) => {
+            const el = e.currentTarget;
+            setDur(el.duration || 0);
+            if (posRef.current > 0 && posRef.current < el.duration) el.currentTime = posRef.current;
+            else setPos(0);
+          }}
+          onPlay={() => {
+            setPlaying(true);
+            setAbStop((n) => n + 1);
+          }}
+          onPause={() => setPlaying(false)}
+          onEnded={() => setPlaying(false)}
+          onSeeked={(e) => setPos(e.currentTarget.currentTime)}
+        />
+        <div className="t-buttons">
+          <button type="button" aria-label="Previous section" title="Previous section (Shift+←)" onClick={prevSection}>
+            <Icon name="prev" />
+          </button>
+          <button type="button" aria-label="Back one bar" title="Back one bar (←)" onClick={backBar}>
+            <Icon name="back" />
+          </button>
+          <button
+            type="button"
+            className="primary t-play"
+            aria-label={playing ? "Pause song" : "Play song"}
+            title={`${playing ? "Pause" : "Play"} (Space)`}
+            onClick={playPause}
+          >
+            <Icon name={playing ? "pause" : "play"} />
+          </button>
+          <button type="button" aria-label="Forward one bar" title="Forward one bar (→)" onClick={fwdBar}>
+            <Icon name="fwd" />
+          </button>
+          <button type="button" aria-label="Next section" title="Next section (Shift+→)" onClick={nextSection}>
+            <Icon name="next" />
+          </button>
+        </div>
+        <div className="t-where" aria-live="off">
+          <strong>Bar {Math.floor(curBar)}</strong>
+          <span className="muted small">{hereLabel}</span>
+        </div>
+        <input
+          type="range"
+          className="t-seek"
+          aria-label="Position in the song"
+          min={0}
+          max={dur || 0}
+          step={0.01}
+          value={Math.min(pos, dur || 0)}
+          onChange={(e) => seekS(Number(e.target.value))}
+        />
+        <span className="muted small t-time">
+          {clock(pos)} / {clock(dur)}
+        </span>
+        <label className="muted small t-loop">
+          <input type="checkbox" checked={loopSel} onChange={(e) => setLoopSel(e.target.checked)} /> Loop {regionText}
+        </label>
+        <span className="muted small t-ver" title="The player plays the version you are editing">
+          {label(base)}
+        </span>
+      </div>
     </div>
   );
 }

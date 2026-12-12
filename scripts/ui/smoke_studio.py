@@ -14,7 +14,7 @@ with sync_playwright() as p:
     pg.get_by_role("dialog").get_by_role("button", name="Trap", exact=True).click()
     pg.get_by_role("dialog").get_by_role("button", name="Close").click()
     # Studio needs a finished song take
-    assert pg.get_by_text("Edit unlocks when a song take is ready").is_visible()
+    assert pg.get_by_role("button", name="Edit", exact=True).is_disabled()
     pg.get_by_role("button", name="Arrange", exact=True).click()
     pg.select_option("select[aria-label='Start from a layout']", "short_32")
     pg.get_by_role("button", name="Make song", exact=False).click()
@@ -25,7 +25,39 @@ with sync_playwright() as p:
 
     pg.get_by_role("button", name="Edit", exact=True).click()
     pg.get_by_text("Version to edit").first.wait_for()
+    # Edit is its own screen: Arrange is not on it
+    assert pg.locator("#step-arrange").count() == 0
     pg.screenshot(path="/tmp/s1_studio.png", full_page=True)
+
+    # the pinned song player: jump around by bar and section, play, pause
+    player = pg.get_by_role("group", name="Song player")
+    assert player.is_visible()
+    pg.wait_for_function("document.querySelector('.transport audio').duration > 0")
+    where = player.locator(".t-where strong")
+    player.get_by_role("button", name="Forward one bar").click()
+    assert where.inner_text() == "Bar 2", where.inner_text()
+    player.get_by_role("button", name="Next section").click()
+    assert where.inner_text() == "Bar 5", where.inner_text()  # intro is 4 bars
+    player.get_by_role("button", name="Back one bar").click()
+    assert where.inner_text() == "Bar 4", where.inner_text()
+    player.get_by_role("button", name="Previous section").click()
+    assert where.inner_text() == "Bar 1", where.inner_text()
+    pg.get_by_role("button", name="Play from bar 13").click()
+    player.get_by_role("button", name="Pause song").wait_for()
+    pg.wait_for_timeout(1000)
+    assert pg.locator(".g-lane .playhead").count() >= 1
+    player.get_by_role("button", name="Pause song").click()
+    player.get_by_role("button", name="Play song").wait_for()
+    assert where.inner_text() in ("Bar 13", "Bar 14"), where.inner_text()
+    pg.locator("body").click(position={"x": 5, "y": 5})  # keys go to the page, not a button
+    pg.keyboard.press("Shift+ArrowLeft")  # back to the start of the hook...
+    pg.keyboard.press("Shift+ArrowLeft")  # ...then the verse before it
+    assert where.inner_text() == "Bar 5", where.inner_text()
+    pg.keyboard.press("Space")
+    player.get_by_role("button", name="Pause song").wait_for()
+    pg.keyboard.press("Space")
+    player.get_by_role("button", name="Play song").wait_for()
+    pg.screenshot(path="/tmp/s1b_player.png")
 
     # select the first hook (bars 13-20 in short_32: intro4 verse8 hook8)... pick by section label
     pg.get_by_role("button", name="Select hook, bars 13 to 20").click()

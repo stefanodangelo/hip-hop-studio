@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "./api";
-import { Field, Seg } from "./controls";
+import { Field, Head, Seg } from "./controls";
+import { HELP } from "./help";
 import type { Brief, Meta, SampleState } from "./types";
 
 type Props = {
@@ -66,7 +67,7 @@ export default function SampleTab({ songId, meta, onBrief, onUpload, onError }: 
   return (
     <div className="sample">
       <section className="panel">
-        <h3>1 · Load a loop</h3>
+        <Head title="1 · Load a loop" info={HELP.loadLoop} />
         <p className="muted small">
           In sample mode the loop sets the harmony and the tempo. The AI builds the drums and 808 around it.
         </p>
@@ -101,7 +102,7 @@ export default function SampleTab({ songId, meta, onBrief, onUpload, onError }: 
             }}
           />
         </div>
-        <Field label="Or make one with AI" hint="an original loop, so it is safe to release">
+        <Field label="Or make one with AI" info={HELP.makeSample} hint="an original loop, so it is safe to release">
           <textarea
             rows={2}
             aria-label="Describe the sample"
@@ -129,15 +130,15 @@ export default function SampleTab({ songId, meta, onBrief, onUpload, onError }: 
       {active && (
         <>
           <section className="panel">
-            <h3>2 · Pick the loop and match it</h3>
-            <Field label="Loop length" hint="bars of the sample as recorded">
+            <Head title="2 · Pick the loop and match it" info={HELP.matchLoop} />
+            <Field label="Loop length" info={HELP.loopLength} hint="bars of the sample as recorded">
               <Seg
                 value={sp.loop_bars}
                 options={info.loop_bars.map((n) => ({ id: n, label: `${n} bar${n > 1 ? "s" : ""}` }))}
                 onChange={(n) => patch({ loop_bars: n })}
               />
             </Field>
-            <Field label="Starts at" hint={`seconds into the file, ${sp.duration_s.toFixed(1)} s long`}>
+            <Field label="Starts at" info={HELP.loopStart} hint={`seconds into the file, ${sp.duration_s.toFixed(1)} s long`}>
               <div className="row">
                 <input
                   type="number"
@@ -158,7 +159,7 @@ export default function SampleTab({ songId, meta, onBrief, onUpload, onError }: 
               {sp.detected_key} <span className={low(sp.key_confidence) ? "check drift" : "muted"}>({pct(sp.key_confidence)} sure)</span>.
             </p>
             <div className="row">
-              <Field label="Tempo is really" hint="fix a wrong detection">
+              <Field label="Tempo is really" info={HELP.sampleTempo} hint="fix a wrong detection">
                 <input
                   type="number"
                   aria-label="Tempo of the sample"
@@ -169,7 +170,7 @@ export default function SampleTab({ songId, meta, onBrief, onUpload, onError }: 
                   onChange={(e) => patch({ bpm_source: Number(e.target.value) || null })}
                 />
               </Field>
-              <Field label="Key is really">
+              <Field label="Key is really" info={HELP.sampleKey}>
                 <div className="row">
                   <select aria-label="Key root" value={keyRoot} onChange={(e) => setKey(e.target.value, keyMode)}>
                     {info.key_roots.map((r) => (
@@ -183,10 +184,10 @@ export default function SampleTab({ songId, meta, onBrief, onUpload, onError }: 
                 </div>
               </Field>
             </div>
-            <Field label="Time" hint="a 70 BPM loop under a 140 BPM half-time beat is Double">
+            <Field label="Time" info={HELP.sampleTime} hint="a 70 BPM loop under a 140 BPM half-time beat is Double">
               <Seg value={sp.time} options={info.times} onChange={(time) => patch({ time })} />
             </Field>
-            <Field label="Song tempo" hint="leave empty to follow the sample; up to about 12% away">
+            <Field label="Song tempo" info={HELP.songTempo} hint="leave empty to follow the sample; up to about 12% away">
               <input
                 type="number"
                 aria-label="Song tempo"
@@ -200,14 +201,14 @@ export default function SampleTab({ songId, meta, onBrief, onUpload, onError }: 
           </section>
 
           <section className="panel">
-            <h3>3 · Clean and flip</h3>
-            <Field label="Clean">
+            <Head title="3 · Clean and flip" info={HELP.cleanFlip} />
+            <Field label="Clean" info={HELP.clean}>
               <Seg value={sp.clean} options={info.cleans} onChange={(clean) => patch({ clean })} />
             </Field>
-            <Field label="Flip">
+            <Field label="Flip" info={HELP.flip}>
               <Seg value={sp.flip} options={info.flips} onChange={(flip) => patch({ flip })} />
             </Field>
-            <Field label={`Pitch ${sp.pitch > 0 ? "+" : ""}${sp.pitch} semitones`}>
+            <Field label={`Pitch ${sp.pitch > 0 ? "+" : ""}${sp.pitch} semitones`} info={HELP.pitch}>
               <input
                 type="range"
                 aria-label="Pitch in semitones"
@@ -220,7 +221,7 @@ export default function SampleTab({ songId, meta, onBrief, onUpload, onError }: 
           </section>
 
           <section className="panel">
-            <h3>Your song</h3>
+            <Head title="Your song" info={HELP.yourSong} />
             {st.error ? (
               <p className="check drift">{st.error}</p>
             ) : (
@@ -251,7 +252,7 @@ export default function SampleTab({ songId, meta, onBrief, onUpload, onError }: 
               <p className="muted small">An AI-made loop is original, so a song built on it is not marked practice only.</p>
             )}
             {!info.can_build && <p className="check drift">{info.why}</p>}
-            <p className="muted small">Next: set the sections on the Arrangement tab and press Make song. Add strings or keys only in the hook from the Studio.</p>
+            <p className="muted small">Next: set the sections in the Arrange step and press Make song. Add strings or keys only in the hook from the Studio.</p>
             <button type="button" className="link danger" onClick={() => void run(() => api.sampleClear(songId))}>
               Stop using this sample
             </button>

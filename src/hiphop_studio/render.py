@@ -54,7 +54,9 @@ def render(
     normalise: bool = True,
     levels: dict[str, float] | None = None,
     tempo: TempoMap | None = None,
+    muted: set[str] | None = None,
 ) -> Rendered:
+    lanes = {k: v for k, v in lanes.items() if k not in (muted or set()) or k == "drums"}
     total = len(lanes["drums"])
     tl = Timeline(total, bars, sr, tempo)
     processed = apply_events(lanes, events, tl, assets)
@@ -87,8 +89,10 @@ def render_key(
     lane_files: list[Path],
     levels: dict[str, float] | None = None,
     tempo: list[list[float]] | None = None,
+    muted: list[str] | None = None,
 ) -> str:
     payload = {
+        "muted": sorted(muted or []),
         "tempo": tempo,
         "levels": sorted((levels or {}).items()),
         "events": sorted((e.model_dump() for e in events), key=lambda d: d["id"]),

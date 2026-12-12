@@ -11,14 +11,11 @@ with sync_playwright() as p:
     pg.goto(BASE + "/")
     pg.get_by_text("Make a beat from a brief").wait_for()
     pg.get_by_role("button", name="+ New beat").first.click()
-    pg.get_by_role("button", name="Trap", exact=True).click()
+    pg.get_by_role("dialog").get_by_role("button", name="Trap", exact=True).click()
+    pg.get_by_role("dialog").get_by_role("button", name="Close").click()
     # Studio needs a finished song take
-    pg.get_by_role("tab", name="Studio").click()
-    assert (
-        "Make one on the Arrangement tab first" in pg.locator(".studio, main").first.inner_text()
-        or pg.get_by_text("Make one on the Arrangement tab first").count() == 1
-    )
-    pg.get_by_role("tab", name="Arrangement").click()
+    assert pg.get_by_text("Edit unlocks when a song take is ready").is_visible()
+    pg.get_by_role("button", name="Arrange", exact=True).click()
     pg.select_option("select[aria-label='Start from a layout']", "short_32")
     pg.get_by_role("button", name="Make song", exact=False).click()
     pg.wait_for_function(
@@ -26,7 +23,7 @@ with sync_playwright() as p:
         timeout=120000,
     )
 
-    pg.get_by_role("tab", name="Studio").click()
+    pg.get_by_role("button", name="Edit", exact=True).click()
     pg.get_by_text("Version to edit").first.wait_for()
     pg.screenshot(path="/tmp/s1_studio.png", full_page=True)
 
@@ -118,7 +115,7 @@ with sync_playwright() as p:
 
     # copy from another section (no AI)
     pg.get_by_role("button", name="Copy from another section").click()
-    pg.get_by_label("Copy from bar").fill("13")
+    pg.get_by_label("Copy from bar", exact=True).fill("13")
     n_before = pg.locator("select[aria-label='Version to edit'] option").count()
     pg.get_by_role("button", name="Copy now").click()
     pg.get_by_text("Copied bars 13–16 to bars 5–8").wait_for()
@@ -130,18 +127,18 @@ with sync_playwright() as p:
     pg.get_by_role("button", name="Strip to 808").click()
     pg.get_by_role("button", name="Add 808-only event").click()
     pg.wait_for_timeout(1000)
-    pg.get_by_role("tab", name="Arrangement").click()
+    pg.get_by_role("button", name="Arrange", exact=True).click()
     assert pg.get_by_role("button", name="808 only · 4 bars at bar 5").count() >= 1
 
     # unavailable preset is disabled with a reason
-    pg.get_by_role("tab", name="Studio").click()
+    pg.get_by_role("button", name="Edit", exact=True).click()
     nm = pg.get_by_role("button", name="New melody, same chords")
     assert nm.is_disabled() and "base model" in nm.get_attribute("title")
 
     # free text needs words, and banned words are removed
     pg.get_by_role("button", name="Describe it").click()
     pg.get_by_role("button", name="Select hook, bars 13 to 20").click() if False else None
-    pg.get_by_label("Describe the change").fill("playful darker 808, more space")
+    pg.get_by_label("Describe the change", exact=True).fill("playful darker 808, more space")
     pg.get_by_role("radio", name="Whole sections").click()
     pg.get_by_role("button", name="Select verse, bars 5 to 12").click()
     pg.get_by_role("radio", name="1", exact=True).click()

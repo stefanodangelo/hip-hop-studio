@@ -25,7 +25,7 @@ with sync_playwright() as p:
     pg.goto(BASE + "/")
     pg.get_by_text("Make a beat from a brief").wait_for()
     pg.get_by_role("button", name="+ New beat").first.click()
-    pg.get_by_role("button", name="Trap", exact=True).click()
+    pg.get_by_role("dialog").get_by_role("button", name="Trap", exact=True).click()
 
     # Brief: layers and voice
     for name in ("Lead", "Ad-libs", "Vocalisms"):
@@ -34,7 +34,8 @@ with sync_playwright() as p:
     pg.screenshot(path="/tmp/v1_brief.png", full_page=True)
 
     # Arrangement: plan
-    pg.get_by_role("tab", name="Arrangement").click()
+    pg.get_by_role("dialog").get_by_role("button", name="Close").click()
+    pg.get_by_role("button", name="Arrange", exact=True).click()
     pg.select_option("select[aria-label='Start from a layout']", "short_32")
     pg.get_by_text("Make vocals").first.wait_for()
     # section 2 = verse, section 3 = hook (1-based in labels)
@@ -63,7 +64,7 @@ with sync_playwright() as p:
     pg.screenshot(path="/tmp/v3_made.png", full_page=True)
 
     # Studio: redo hook ad-libs on the vocal version
-    pg.get_by_role("tab", name="Studio").click()
+    pg.get_by_role("button", name="Edit", exact=True).click()
     pg.get_by_text("Version to edit").first.wait_for()
     options = pg.locator("select[aria-label='Version to edit'] option").all_inner_texts()
     vocal = [o for o in options if "Vocals from the plan" in o]
@@ -72,7 +73,7 @@ with sync_playwright() as p:
     pg.get_by_role("button", name="Select hook, bars 13 to 20").click()
     pg.get_by_role("button", name="More ad-libs", exact=True).click()
     assert pg.get_by_role("button", name="Studio Ad-libs, bar 13").count() == 1
-    pg.get_by_role("radio", name="1", exact=True).click()
+    pg.locator(".studio").get_by_role("radio", name="1", exact=True).click()
     pg.get_by_role("button", name="Make 1 version").click()
     pg.wait_for_function(
         "document.querySelectorAll('.studio article.take .actions').length === 1", timeout=120000

@@ -32,12 +32,12 @@ with sync_playwright() as p:
     pg.get_by_role("button", name="+ New beat").first.click()
     pg.get_by_role("button", name="Boom bap", exact=True).click()
 
-    pg.get_by_role("tab", name="Sample").click()
+    pg.get_by_text("Build around a sample").click()
     pg.get_by_text("1 · Load a loop").wait_for()
 
     # an AI sample first
     pg.locator("textarea[aria-label='Describe the sample']").fill("1970s soul, warm strings, vinyl")
-    pg.get_by_role("radio", name="1", exact=True).click()
+    pg.locator(".sample").get_by_role("radio", name="1", exact=True).click()
     pg.get_by_role("button", name="Make 1 sample").click()
     pg.wait_for_function(
         "document.querySelectorAll(\"select[aria-label='Sample file'] option\").length === 2", timeout=60000
@@ -64,13 +64,13 @@ with sync_playwright() as p:
     pg.screenshot(path="/tmp/r5_2_matched.png", full_page=True)
 
     # the Brief follows the sample
-    pg.get_by_role("tab", name="Brief & takes").click()
-    assert pg.locator("input[type=number]").first.is_disabled()
-    assert "A sample sets the tempo and key" in pg.locator("[role=status]").first.inner_text()
-    assert pg.get_by_role("button", name="Make 3 takes").is_disabled()
+    assert pg.get_by_role("dialog").locator("input[type=number]").first.is_disabled()
+    assert "A sample sets the tempo and key" in pg.get_by_role("dialog").locator("[role=status]").first.inner_text()
+    assert pg.get_by_role("button", name="Make 3 takes").count() == 0
+    pg.get_by_role("button", name="Go to Arrange").click()
 
     # build
-    pg.get_by_role("tab", name="Arrangement").click()
+    pg.get_by_role("button", name="Arrange", exact=True).click()
     pg.select_option("select[aria-label='Start from a layout']", "short_32")
     pg.get_by_role("button", name="Make song", exact=False).click()
     pg.wait_for_function(
@@ -81,12 +81,12 @@ with sync_playwright() as p:
     pg.screenshot(path="/tmp/r5_3_built.png", full_page=True)
 
     # strings on the hook only
-    pg.get_by_role("tab", name="Studio").click()
+    pg.get_by_role("button", name="Edit", exact=True).click()
     pg.get_by_text("Version to edit").first.wait_for()
     pg.get_by_role("button", name="Select hook, bars 13 to 20").click()
     pg.get_by_role("button", name="Add an instrument here", exact=True).click()
     pg.select_option("select[aria-label='Instrument to add']", "strings_section")
-    pg.get_by_role("radio", name="1", exact=True).click()
+    pg.locator(".studio").get_by_role("radio", name="1", exact=True).click()
     pg.get_by_role("button", name="Make 1 version").click()
     pg.wait_for_function(
         "document.querySelectorAll('.studio article.take .actions').length === 1", timeout=120000

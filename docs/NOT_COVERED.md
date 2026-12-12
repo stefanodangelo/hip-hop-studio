@@ -98,13 +98,26 @@ All engine tests use fakes (a fake ACE-Step API and a fake ComfyUI). No job has 
 | A password login for phone access | Not built. A token in the link and a cookie |
 | Cover (same notes, new sound) in the Studio | Not scheduled. "Describe it" repaints only |
 
+## UI refactor (branch refactor/ui-progressive-flow)
+
+- **U1.** Split vocals on a take whose singing is inside the Music or Sample lane uses ACE-Step
+  `extract` on the whole song and subtracts the result. It was only run against synthetic tones.
+  Listen to the Lead lane before trusting it. If the engine finds nothing clear it refuses and says so.
+- **U2.** A muted version stays muted through later edits. Unmute makes a new version. There is no
+  per-bar mute.
+- **U3.** The mockup's single timeline with lanes, sections and a side inspector was not built.
+  Arrange and Edit are one page with the existing panels in order. The Brief form is long in the pane.
+- **U4.** The progress strip unlocks Edit and Export once a song take exists. Arrange is always open,
+  because a song can be made without short takes first.
+- **U5.** Not tried on a real phone.
+
 ## D. Testing gaps
 
 - No test has touched a GPU, a real model or the real MiniMax API. The automated tests use fakes and
   synthetic audio.
 - The browser smoke runs (real Chromium against the fake engines) were run by hand. They are now kept
   in `scripts/ui/` and are not part of `pytest`. The R1 smoke script was not kept in sync with the
-  new tabs.
+  UI refactor (there are no tabs now).
 - Nothing was tested on Windows or on a phone. The layout was checked in a narrow desktop window.
 - Audio quality was never judged by ear. Tests check that audio is where it should be, not that it
   sounds good.

@@ -1,4 +1,6 @@
 import { api } from "./api";
+import { Info } from "./controls";
+import { HELP } from "./help";
 import type { Meta, Take } from "./types";
 
 type Props = {
@@ -27,6 +29,7 @@ export default function TakeCard({ songId, take, version, stale, onTime, formats
       <header>
         <strong>{song ? "Song take" : "Take"} {take.number}</strong>
         <span className="muted">seed {take.seed}</span>
+        <Info about="this take" text={HELP.take} />
         {take.status === "queued" && <span className="badge">Waiting</span>}
         {take.status === "running" && <span className="badge running">Making it…</span>}
         {take.edit && (
@@ -37,6 +40,9 @@ export default function TakeCard({ songId, take, version, stale, onTime, formats
         {take.status === "processing" && <span className="badge running">Locking to the grid…</span>}
         {take.status === "failed" && <span className="badge bad">Failed</span>}
         {take.analysis?.sample?.practice_only && <span className="badge bad" title="Uses an uploaded sample">Practice only</span>}
+        {(take.muted ?? []).some((x) => ["lead", "adlibs", "vocalisms"].includes(x)) && (
+          <span className="badge keep" title="Vocals are muted, so this exports as the instrumental">Instrumental</span>
+        )}
         {take.rating === "keep" && <span className="badge keep">Kept</span>}
         {take.rating === "discard" && <span className="badge">Discarded</span>}
       </header>

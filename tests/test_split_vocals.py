@@ -1,5 +1,7 @@
 """Split vocals and mute: the instrumental comes out of the mix and the export."""
 
+import dataclasses
+
 import numpy as np
 import soundfile as sf
 from fastapi.testclient import TestClient
@@ -124,12 +126,8 @@ def test_singing_inside_the_music_lane_is_pulled_out_then_muted(minimax_settings
 
 
 def test_a_beat_with_no_singing_is_not_split(settings):
-    from .test_minimax import make_ctx as ctx  # noqa: PLC0415
-
-    import dataclasses  # noqa: PLC0415
-
     s = dataclasses.replace(settings, minimax_api_key="test-key")
-    app, _, _ = ctx(s, vocals=False)
+    app, _, _ = make_ctx(s, vocals=False)
     with TestClient(app) as client:
         sid = new_draft_song(client)
         client.post(f"/api/projects/{sid}/generate-song", json={"takes": 1})

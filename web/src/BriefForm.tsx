@@ -75,7 +75,7 @@ export default function BriefForm({ brief, meta, onChange }: Props) {
               min={60}
               max={200}
               disabled={locked}
-              title={locked ? "Set by the sample. Change it on the Sample tab." : undefined}
+              title={locked ? "Set by the sample. Change it in the sample section." : undefined}
               value={brief.bpm}
               onChange={(e) => set({ bpm: Math.min(200, Math.max(60, Number(e.target.value) || 60)) })}
             />
@@ -97,7 +97,7 @@ export default function BriefForm({ brief, meta, onChange }: Props) {
 
       {locked && (
         <p className="check drift" role="status">
-          A sample sets the tempo and key ({brief.sample.file}). Change them on the Sample tab. Instruments are added per section in the Studio.
+          A sample sets the tempo and key ({brief.sample.file}). Change them in the sample section below. Instruments are added per section in the Edit step.
         </p>
       )}
       <section>
@@ -251,7 +251,7 @@ export default function BriefForm({ brief, meta, onChange }: Props) {
       <section>
         <h3>Vocals</h3>
         {!meta.vocals.available && <p className="hint warn">{meta.vocals.why}</p>}
-        <Field label="Layers" hint="Choose none for an instrumental. The words and the plan per section are on the Arrangement tab">
+        <Field label="Layers" hint="Choose none for an instrumental. The words and the plan per section are in the Arrange step">
           <Chips
             value={brief.vocals.layers}
             options={meta.vocals.layers}

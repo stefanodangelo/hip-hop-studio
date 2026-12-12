@@ -45,8 +45,8 @@ main { padding: 1.2rem 1.4rem 4rem; min-width: 0; }
 .empty { max-width: 28rem; margin: 12vh auto; text-align: center; display: grid; gap: 0.8rem; justify-items: center; }
 .cols { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 1.6rem; align-items: start; }
 .right { position: sticky; top: 4.2rem; max-height: calc(100vh - 5rem); overflow-y: auto; padding-right: 0.3rem; }
-.title { display: flex; align-items: center; gap: 0.8rem; margin-bottom: 1rem; flex-wrap: wrap; }
-.save { margin-left: auto; font-size: 0.8rem; color: var(--muted); }
+.title { display: flex; align-items: center; gap: 0.8rem; flex-wrap: wrap; min-width: 0; }
+.save { margin-left: 0.2rem; font-size: 0.8rem; color: var(--muted); }
 .save.error { color: var(--bad); }
 
 .brief section { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 1rem; margin-bottom: 0.9rem; }
@@ -131,7 +131,7 @@ button.link.danger:hover { color: var(--bad); }
 .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 1rem; min-width: 0; }
 .row-head { display: flex; justify-content: space-between; align-items: center; gap: 0.8rem; margin-bottom: 0.6rem; flex-wrap: wrap; }
 .row-head h3 { margin: 0; }
-.row-head select { width: auto; }
+.row-head select { width: auto; max-width: 100%; }
 .bad { color: var(--bad); }
 .sections { list-style: none; margin: 0 0 0.6rem; padding: 0; display: grid; gap: 0.4rem; }
 .sections li { display: flex; align-items: center; gap: 0.5rem; }
@@ -179,3 +179,39 @@ button.link.danger:hover { color: var(--bad); }
 .level { display: grid; gap: 0.2rem; }
 .level input[type="range"] { width: 100%; }
 .hint.warn { color: var(--bad, #d9534f); }
+
+/* UI refactor: one workspace, a pane for the brief, a progress strip */
+.workspace { max-width: 70rem; display: grid; grid-template-columns: minmax(0, 1fr); gap: 1.2rem; }
+.workspace > * { min-width: 0; }
+.stepper { display: flex; gap: 0.4rem; flex-wrap: wrap; position: sticky; top: 3.4rem; z-index: 4; background: var(--bg); padding: 0.4rem 0; }
+.step-chip { display: inline-flex; align-items: center; gap: 0.45rem; background: none; border: 1px solid var(--line); border-radius: 999px; padding: 0.3rem 0.85rem; font-size: 0.85rem; color: var(--text); min-height: 2.2rem; }
+.step-chip .step-mark { font-size: 0.75rem; color: var(--muted); }
+.step-chip.done .step-mark { color: var(--ok); }
+.step-chip.now { border-color: var(--accent); color: var(--accent); background: #f0a93b1f; font-weight: 650; }
+.step-chip.now .step-mark { color: var(--accent); }
+.step-chip.locked { color: var(--muted); opacity: 0.7; }
+.step { background: none; scroll-margin-top: 6.5rem; }
+.step-head { display: flex; align-items: center; gap: 0.6rem; flex-wrap: wrap; margin-bottom: 0.6rem; }
+.step-head h3 { margin: 0; font-size: 0.95rem; }
+.step-head button:not(.primary):not(.link) { background: var(--panel2); border: 1px solid var(--line); border-radius: 8px; padding: 0.35rem 0.8rem; }
+.step-head button.primary { padding: 0.4rem 1rem; }
+.locked { border: 1px dashed var(--line); border-radius: 12px; padding: 1rem 1.1rem; margin: 0; }
+.top .title h2 { font-size: 1rem; }
+.top h1 { white-space: nowrap; }
+
+.scrim { position: fixed; inset: 0; background: #000a; z-index: 20; }
+.pane { position: fixed; top: 0; right: 0; bottom: 0; width: min(34rem, 100vw); background: var(--panel); border-left: 1px solid var(--line); z-index: 21; display: flex; flex-direction: column; box-shadow: -1.2rem 0 3rem #0008; }
+.pane-head { display: flex; justify-content: space-between; align-items: center; padding: 0.9rem 1.1rem; border-bottom: 1px solid var(--line); }
+.pane-head .link { font-size: 1.2rem; text-decoration: none; padding: 0.4rem 0.6rem; min-height: 2.75rem; min-width: 2.75rem; }
+.pane-body { flex: 1; overflow-y: auto; padding: 1rem 1.1rem; display: grid; gap: 0.9rem; align-content: start; }
+.pane-foot { border-top: 1px solid var(--line); padding: 0.8rem 1.1rem 1rem; background: var(--panel); }
+.pane-foot p { margin: 0.4rem 0 0; }
+.pane-sample { border: 1px solid var(--line); border-radius: 12px; padding: 0.7rem 0.9rem; background: var(--bg); }
+.pane-sample > summary { cursor: pointer; font-weight: 600; }
+.pane .brief section { background: var(--bg); }
+@media (max-width: 900px) {
+  .top { flex-wrap: wrap; }
+  .top .title { order: 5; flex-basis: 100%; }
+  .stepper { top: 5.6rem; flex-wrap: nowrap; overflow-x: auto; }
+  .pane { width: 100vw; border-left: 0; }
+}

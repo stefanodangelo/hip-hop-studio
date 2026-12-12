@@ -41,8 +41,11 @@ export function resolveRegion(
   return r;
 }
 
+const VOCALS: VocalLane[] = ["lead", "adlibs", "vocalisms"];
+const vocalsMuted = (t: Take) => (t.muted ?? []).some((x) => VOCALS.includes(x as VocalLane));
 const label = (t: Take) =>
-  t.edit ? `Take ${t.number} · ${t.edit.label}, bars ${t.edit.start_bar}–${t.edit.end_bar}` : `Take ${t.number} · original`;
+  (t.edit ? `Take ${t.number} · ${t.edit.label}, bars ${t.edit.start_bar}–${t.edit.end_bar}` : `Take ${t.number} · original`) +
+  (vocalsMuted(t) ? " · vocals muted" : "");
 
 type PlayerProps = {
   songId: string;
@@ -284,7 +287,7 @@ export default function Studio(p: Props) {
       } else if (preset.job === "event") {
         const e: ArrEvent = { ...makeEvent("only_808", start, null), length_bars: end - start + 1 };
         p.onArrangement({ ...arrangement, events: [...arrangement.events, e] });
-        setNote("Added an 808-only event. Edit or remove it on the Arrangement tab.");
+        setNote("Added an 808-only event. Edit or remove it in the Arrange step.");
       } else {
         const s = await api.edit(p.songId, base.id, {
           preset: preset.id,
@@ -305,7 +308,7 @@ export default function Studio(p: Props) {
   if (songTakes.length === 0 || !base) {
     return (
       <p className="muted">
-        The Studio edits a finished song take. Make one on the Arrangement tab first.
+        The Studio edits a finished song take. Make one in the Arrange step first.
       </p>
     );
   }
@@ -360,6 +363,29 @@ export default function Studio(p: Props) {
     }
   };
   const hasVocalLanes = (["lead", "adlibs", "vocalisms"] as VocalLane[]).some((l) => base.lanes?.[l]);
+  const muted = vocalsMuted(base);
+  const doSplit = async () => {
+    setNote(null);
+    try {
+      const s = await api.splitVocals(p.songId, base.id);
+      p.onSong(s.takes);
+      setCompareId(null);
+      setNote("Making a version with the vocals muted. It plays and exports as the instrumental.");
+    } catch (e) {
+      p.onError(e);
+    }
+  };
+  const doUnmute = async () => {
+    setNote(null);
+    try {
+      const s = await api.unmuteVocals(p.songId, base.id);
+      p.onSong(s.takes);
+      setCompareId(null);
+      setNote("Made a version with the vocals playing again.");
+    } catch (e) {
+      p.onError(e);
+    }
+  };
   const switches = base.tempo_map && base.tempo_map.length > 1 ? base.tempo_map.slice(1).map(([bar]) => bar) : [];
   const parent = base.parent ? byId.get(base.parent) : undefined;
   const inSel = (bar: number) => bar >= shown.start && bar <= shown.end;
@@ -562,6 +588,36 @@ export default function Studio(p: Props) {
           {p.busy && (preset.job === "repaint" || preset.job === "vocal" || preset.job === "instrument") ? "Making versions…" : applyLabel}
         </button>
         {note && <p className="check ok">{note}</p>}
+      </section>
+
+      <section className="panel" aria-label="Vocals and instrumental">
+        <h3>Vocals and instrumental</h3>
+        {muted ? (
+          <>
+            <p className="check ok">
+              The vocals are muted in this version: its mix, stems and exports are the instrumental.
+            </p>
+            <div className="actions">
+              <a className="btn" href={api.exportUrl(p.songId, base.id, "wav")} download>
+                Export instrumental (WAV)
+              </a>
+              <button type="button" disabled={p.busy} onClick={() => void doUnmute()}>
+                Unmute vocals
+              </button>
+            </div>
+          </>
+        ) : (
+          <>
+            <p className="muted small">
+              {hasVocalLanes
+                ? "Mutes the Lead, Ad-libs and Vocalisms lanes. It makes a new version, so this one stays as it is."
+                : "Looks for singing inside the Music or Sample lane, moves it to Lead and Ad-libs lanes and mutes them. It makes a new version and needs the engine."}
+            </p>
+            <button type="button" disabled={p.busy} onClick={() => void doSplit()}>
+              Split vocals and mute
+            </button>
+          </>
+        )}
       </section>
 
       <section className="panel">

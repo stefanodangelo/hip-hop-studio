@@ -14,6 +14,10 @@ import type { Arrangement, Asset, Brief, Meta, Preview, ProjectSummary, Song, Ta
 
 type SaveState = "saved" | "saving" | "error";
 
+/** Each step of the strip is a screen of its own. Brief is the side pane, not a screen. */
+type View = "takes" | "arrange" | "edit" | "export";
+const VIEWS: (View | null)[] = [null, "takes", "arrange", "edit", "export"];
+
 /** A short fingerprint of the events, so the player reloads the mix when they change. */
 function versionOf(a: Arrangement): string {
   const text = JSON.stringify(a.events);
@@ -40,7 +44,7 @@ export default function App() {
   const [assets, setAssets] = useState<Asset[]>([]);
   const [savedVersion, setSavedVersion] = useState("0");
   const [playhead, setPlayhead] = useState<number | null>(null);
-  const [view, setView] = useState<"make" | "edit">("make");
+  const [view, setView] = useState<View>("takes");
 
   const arrDirty = useRef(false);
   const latestArr = useRef<{ id: string; arr: Arrangement } | null>(null);
@@ -67,6 +71,9 @@ export default function App() {
         setArr(s.arrangement);
         setSavedVersion(versionOf(s.arrangement));
         setPlayhead(null);
+        const started = s.brief.sample.mode !== "none" || s.takes.some((t) => t.status === "ok");
+        setView(started ? "arrange" : "takes");
+        window.scrollTo({ top: 0 });
         api.assets(id).then(setAssets, () => setAssets([]));
         arrDirty.current = false;
         setSave("saved");
@@ -201,7 +208,7 @@ export default function App() {
       const s = await api.generate(song.id, brief.takes);
       setTakes(s.takes);
       setPane(null);
-      window.setTimeout(() => document.getElementById("step-takes")?.scrollIntoView({ behavior: "smooth", block: "start" }), 50);
+      setView("takes");
     } catch (e) {
       fail(e);
     }
@@ -305,19 +312,24 @@ export default function App() {
   ];
   const firstNext = states.indexOf("next");
   if (firstNext >= 0) states[firstNext] = "now";
-  const editing = view === "edit" && hasSong;
-  const go = (id: string) => {
-    setView("make");
-    // after switching back from Edit the section has to render before it can be scrolled to
-    window.setTimeout(() => document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" }), editing ? 50 : 0);
+  // Edit and Export need a finished song take; before that they show Arrange
+  const shownView: View = (view === "edit" || view === "export") && !hasSong ? "arrange" : view;
+  const show = (v: View) => {
+    setView(v);
+    window.scrollTo({ top: 0 });
   };
   const goStep = (i: number) => {
-    if (i === 0) setPane("brief");
-    else if (i === 3) {
-      setView("edit");
-      window.scrollTo({ top: 0 });
-    } else go(["", "step-takes", "step-arrange", "", "song-takes"][i]);
+    const v = VIEWS[i];
+    if (v) show(v);
+    else setPane("brief");
   };
+  const next = (v: View, text: string) => (
+    <div className="next-step">
+      <button type="button" className="primary" onClick={() => show(v)}>
+        {text} →
+      </button>
+    </div>
+  );
 
   const closePane = () => setPane(null);
   const openNew = () => {
@@ -455,7 +467,7 @@ export default function App() {
                 onClick={() => {
                   void flush().catch(() => undefined);
                   closePane();
-                  window.setTimeout(() => go("step-arrange"), 50);
+                  show("arrange");
                 }}
               >
                 Go to Arrange
@@ -503,16 +515,105 @@ export default function App() {
           </div>
         ) : (
           <div className="workspace">
-            <Stepper states={states} current={editing ? 3 : null} onGo={goStep} />
+            <Stepper states={states} current={VIEWS.indexOf(shownView)} onGo={goStep} />
 
-            {editing && arr ? (
+            {shownView === "takes" && (
+              <section className="step" id="step-takes" aria-label="Takes">
+                <div className="step-head">
+                  <Head title="Takes" info={HELP.takeList} />
+                  <span className="spacer" />
+                  <button type="button" onClick={() => setPane("brief")}>
+                    Edit brief
+                  </button>
+                  {!sampleMode && (
+                    <button type="button" className="primary" onClick={() => void generate()} disabled={active}>
+                      {active ? "Making…" : hasSketch ? `Make ${brief.takes} more` : `Make ${brief.takes} take${brief.takes > 1 ? "s" : ""}`}
+                    </button>
+                  )}
+                  <label className="muted small">
+                    <input type="checkbox" checked={hideDiscarded} onChange={(e) => setHideDiscarded(e.target.checked)} /> Hide discarded
+                  </label>
+                </div>
+                {sampleMode && <p className="muted">A sample builds whole songs. Go straight to Arrange and press Make song.</p>}
+                {!sampleMode && shown.length === 0 && <p className="muted">No takes yet. Press “Make” to hear the first ones.</p>}
+                {shown.map((t) => (
+                  <TakeCard
+                    key={t.id}
+                    songId={song.id}
+                    take={t}
+                    formats={meta.export_formats}
+                    onRate={(r) => void mutate(api.rate(song.id, t.id, r))}
+                    onDelete={() => void mutate(api.deleteTake(song.id, t.id))}
+                  />
+                ))}
+                {takesDone && next("arrange", "Next: Arrange")}
+              </section>
+            )}
+
+            {shownView === "arrange" && (
+              <section className="step" id="step-arrange" aria-label="Arrange">
+                <div className="step-head">
+                  <Head title="Arrange" info={HELP.arrange} />
+                </div>
+                {!arr ? (
+                  <p className="locked muted">Loading the arrangement…</p>
+                ) : (
+                  <>
+                    <div className="make inline">
+                      <button type="button" className="primary big" onClick={() => void generateSong()} disabled={active}>
+                        {active ? "Making…" : `Make song (${brief.takes} take${brief.takes > 1 ? "s" : ""})`}
+                      </button>
+                      <p className="muted small">
+                        {arr.sections.reduce((n, s) => n + s.bars, 0)} bars at {brief.bpm} BPM, built from your brief and
+                        sections. Takes are locked to the bar grid, then split into Drums + 808 and Music.
+                      </p>
+                    </div>
+                    <ArrangementEditor
+                      arrangement={arr}
+                      meta={meta}
+                      assets={assets}
+                      bpm={brief.bpm}
+                      playheadBar={playhead}
+                      onChange={editArr}
+                      onUpload={(f) => upload(f, "tag")}
+                    />
+                    <VocalPlan
+                      arrangement={arr}
+                      brief={brief}
+                      meta={meta}
+                      takes={takes}
+                      busy={active}
+                      onChange={editArr}
+                      onMake={(id, n) => void makeVocals(id, n)}
+                    />
+                    <div className="takes-head" id="song-takes">
+                      <Head title="Song takes" info={HELP.songTakeList} />
+                    </div>
+                    {songTakes.length === 0 && <p className="muted">No song takes yet. Set the sections, then press “Make song”.</p>}
+                    {songTakes.map((t) => (
+                      <TakeCard
+                        key={t.id}
+                        songId={song.id}
+                        take={t}
+                        version={savedVersion}
+                        stale={isStale(t)}
+                        onTime={(s) => setPlayhead(s === null ? null : barAtS(t.tempo_map, t.bpm ?? brief.bpm, s))}
+                        formats={meta.export_formats}
+                        downloads={false}
+                        onRate={(r) => void mutate(api.rate(song.id, t.id, r))}
+                        onDelete={() => void mutate(api.deleteTake(song.id, t.id))}
+                      />
+                    ))}
+                    {hasSong && next("edit", "Next: Edit")}
+                  </>
+                )}
+              </section>
+            )}
+
+            {shownView === "edit" && arr && (
               <section className="step" id="step-edit" aria-label="Edit">
                 <div className="step-head">
                   <Head title="Edit" info={HELP.edit} />
-                  <span className="spacer" />
-                  <button type="button" onClick={() => go("step-arrange")}>
-                    Back to Arrange
-                  </button>
                 </div>
                 {!meta.features.studio ? (
                   <p className="locked muted">The Studio is turned off on this server.</p>
@@ -534,104 +635,29 @@ export default function App() {
                     onError={fail}
                   />
                 )}
+                {next("export", "Next: Export")}
               </section>
-            ) : (
-            <>
-            <section className="step" id="step-takes" aria-label="Takes">
-              <div className="step-head">
-                <Head title="Takes" info={HELP.takeList} />
-                <span className="spacer" />
-                <button type="button" onClick={() => setPane("brief")}>
-                  Edit brief
-                </button>
-                {!sampleMode && (
-                  <button type="button" className="primary" onClick={() => void generate()} disabled={active}>
-                    {active ? "Making…" : hasSketch ? `Make ${brief.takes} more` : `Make ${brief.takes} take${brief.takes > 1 ? "s" : ""}`}
-                  </button>
-                )}
-                <label className="muted small">
-                  <input type="checkbox" checked={hideDiscarded} onChange={(e) => setHideDiscarded(e.target.checked)} /> Hide discarded
-                </label>
-              </div>
-              {sampleMode && <p className="muted">A sample builds whole songs. Go straight to Arrange and press Make song.</p>}
-              {!sampleMode && shown.length === 0 && <p className="muted">No takes yet. Press “Make” to hear the first ones.</p>}
-              {shown.map((t) => (
-                <TakeCard
-                  key={t.id}
-                  songId={song.id}
-                  take={t}
-                  formats={meta.export_formats}
-                  onRate={(r) => void mutate(api.rate(song.id, t.id, r))}
-                  onDelete={() => void mutate(api.deleteTake(song.id, t.id))}
-                />
-              ))}
-            </section>
-
-            <section className="step" id="step-arrange" aria-label="Arrange">
-              <div className="step-head">
-                <Head title="Arrange" info={HELP.arrange} />
-              </div>
-              {!arr ? (
-                <p className="locked muted">Loading the arrangement…</p>
-              ) : (
-                <>
-                  <div className="make inline">
-                    <button type="button" className="primary big" onClick={() => void generateSong()} disabled={active}>
-                      {active ? "Making…" : `Make song (${brief.takes} take${brief.takes > 1 ? "s" : ""})`}
-                    </button>
-                    <p className="muted small">
-                      {arr.sections.reduce((n, s) => n + s.bars, 0)} bars at {brief.bpm} BPM, built from your brief and
-                      sections. Takes are locked to the bar grid, then split into Drums + 808 and Music.
-                    </p>
-                  </div>
-                  <ArrangementEditor
-                    arrangement={arr}
-                    meta={meta}
-                    assets={assets}
-                    bpm={brief.bpm}
-                    playheadBar={playhead}
-                    onChange={editArr}
-                    onUpload={(f) => upload(f, "tag")}
-                  />
-                  <VocalPlan
-                    arrangement={arr}
-                    brief={brief}
-                    meta={meta}
-                    takes={takes}
-                    busy={active}
-                    onChange={editArr}
-                    onMake={(id, n) => void makeVocals(id, n)}
-                  />
-                  <div className="takes-head" id="song-takes">
-                    <Head title="Song takes" info={HELP.songTakeList} />
-                  </div>
-                  {songTakes.length === 0 && <p className="muted">No song takes yet. Set the sections, then press “Make song”.</p>}
-                  {songTakes.map((t) => (
-                    <TakeCard
-                      key={t.id}
-                      songId={song.id}
-                      take={t}
-                      version={savedVersion}
-                      stale={isStale(t)}
-                      onTime={(s) => setPlayhead(s === null ? null : barAtS(t.tempo_map, t.bpm ?? brief.bpm, s))}
-                      formats={meta.export_formats}
-                      onRate={(r) => void mutate(api.rate(song.id, t.id, r))}
-                      onDelete={() => void mutate(api.deleteTake(song.id, t.id))}
-                    />
-                  ))}
-                </>
-              )}
-            </section>
-
-            {hasSong && (
-              <div className="open-studio">
-                <button type="button" className="primary big" onClick={() => goStep(3)}>
-                  Open the Studio to edit
-                </button>
-                <p className="muted small">Change bars, split the vocals, switch the beat.</p>
-              </div>
             )}
-            </>
+
+            {shownView === "export" && (
+              <section className="step" id="step-export" aria-label="Export">
+                <div className="step-head">
+                  <Head title="Export" info={HELP.export} />
+                </div>
+                <p className="muted">Each song as it is now, with every edit. Download the mix in any format, or the stems as a zip.</p>
+                {songTakes.map((t) => (
+                  <TakeCard
+                    key={t.id}
+                    songId={song.id}
+                    take={t}
+                    version={savedVersion}
+                    stale={isStale(t)}
+                    formats={meta.export_formats}
+                    onRate={(r) => void mutate(api.rate(song.id, t.id, r))}
+                    onDelete={() => void mutate(api.deleteTake(song.id, t.id))}
+                  />
+                ))}
+              </section>
             )}
           </div>
         )}

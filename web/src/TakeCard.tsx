@@ -11,11 +11,13 @@ type Props = {
   bpm?: number;
   onTime?: (seconds: number | null) => void;
   formats: Meta["export_formats"];
+  /** Show the stems and file downloads. Arrange plays song takes; Export is where they are downloaded. */
+  downloads?: boolean;
   onRate: (rating: "keep" | "discard" | null) => void;
   onDelete: () => void;
 };
 
-export default function TakeCard({ songId, take, version, stale, onTime, formats, onRate, onDelete }: Props) {
+export default function TakeCard({ songId, take, version, stale, onTime, formats, downloads = true, onRate, onDelete }: Props) {
   const check = take.analysis?.key_check;
   const checkB = take.analysis?.key_check_b;
   const notes = [...(take.analysis?.notes ?? []), ...(take.analysis?.draft_notes ?? [])];
@@ -137,12 +139,12 @@ export default function TakeCard({ songId, take, version, stale, onTime, formats
               Discard
             </button>
             <span className="spacer" />
-            {song && (
+            {song && downloads && (
               <a className="btn" href={api.stemsUrl(songId, take.id)} download>
                 Stems
               </a>
             )}
-            {formats.map((f) => (
+            {downloads && formats.map((f) => (
               <a key={f} className="btn" href={api.exportUrl(songId, take.id, f)} download>
                 {f.toUpperCase()}
               </a>

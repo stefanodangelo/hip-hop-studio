@@ -230,8 +230,6 @@ button.link.danger:hover { color: var(--bad); }
 
 /* Edit as its own screen, with a song player pinned to the bottom */
 .step-chip.here { border-color: var(--text); background: var(--panel2); font-weight: 650; }
-.open-studio { display: flex; gap: 1rem; align-items: center; flex-wrap: wrap; margin: 1.4rem 0 0.5rem; padding: 1rem; border: 1px dashed var(--line); border-radius: 12px; }
-.open-studio p { margin: 0; flex: 1 1 16rem; }
 .studio.with-transport { padding-bottom: 5.5rem; }
 .g-ruler .g-cells { height: 20px; background: none; overflow: visible; }
 .g-tick { flex: none; height: 100%; padding: 0 0 0 3px; border: 0; border-left: 1px solid transparent; background: none; color: var(--muted); font-size: 0.66rem; text-align: left; cursor: pointer; }
@@ -258,3 +256,4 @@ button.link.danger:hover { color: var(--bad); }
 .pending { margin-top: 0.5rem; padding: 0.4rem 0.7rem; border: 1px solid var(--line); border-radius: 8px; background: var(--panel2); }
 .pending p { margin: 0; }
 .pending.failed { border-color: #6b2c2c; }
+.next-step { display: flex; justify-content: flex-end; margin-top: 1.2rem; }

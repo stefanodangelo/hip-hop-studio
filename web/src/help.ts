@@ -3,9 +3,10 @@ export const HELP = {
   // header, song list and steps
   songs: "Your beats. Click one to open it. “+ New beat” starts another from a subgenre. Deleted songs go to data/trash.",
   engine: "The engine is the AI model that makes the audio. It starts by itself the first time you make something, which can take a minute.\nIf the app started it, “Free GPU” shuts it down to give the graphics memory back.",
-  steps: "Where your song is. Brief describes the beat, Takes are short sketches, Arrange makes the whole song, Edit fixes parts of it and Export is where you download it. A greyed step opens once there is a song take.",
+  steps: "Where your song is, and the way to move between screens. Brief opens the side pane; Takes, Arrange, Edit and Export each have a screen of their own. A greyed step opens once there is a song take.",
   pane: "Where a new beat starts. Pick a subgenre, adjust the brief, then make takes. To build around a loop instead, open “Build around a sample” near the bottom.",
   arrange: "Lay out the song's parts, add stops and effects and plan any vocals.\nMake song then builds the full song from the brief and these sections, locked to the bar grid. More than one take gives you versions to choose from.",
+  export: "Download the finished songs. WAV, MP3 and the other formats are the full mix with the arrangement events applied; Stems is a zip of each lane. A song with its vocals muted exports as the instrumental.",
   edit: "Change parts of a finished song without redoing it. Edits apply in place, and the player at the bottom plays the song as it is now.",
   splitVocals: "Turns the voices off so you get the instrumental. It makes a new version, so the current one stays as it is. If the take has no vocal lanes, the engine first looks for singing inside the music. “Unmute vocals” brings them back.",
 

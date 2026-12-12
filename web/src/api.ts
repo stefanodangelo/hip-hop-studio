@@ -1,4 +1,4 @@
-import type { Arrangement, Asset, Brief, Meta, Preview, ProjectSummary, SampleState, Song, SwitchBody } from "./types";
+import type { Arrangement, Asset, Brief, Meta, Preview, ProjectSummary, SampleState, Song, SwitchBody, TakeSection } from "./types";
 
 async function call<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(`/api${path}`, {
@@ -72,7 +72,7 @@ export const api = {
   makeVocals: (
     id: string,
     takeId: string,
-    body: { layer?: string; preset?: string; start_bar?: number; end_bar?: number; count?: number },
+    body: { layer?: string; preset?: string; start_bar?: number; end_bar?: number; count?: number; lyrics?: Record<string, string> },
   ) => call<Song>(`/projects/${id}/takes/${takeId}/vocals`, json("POST", body)),
   clearVocals: (
     id: string,
@@ -85,7 +85,8 @@ export const api = {
     body: { from_lane: string; to_lane: string; start_bar: number; end_bar: number },
   ) => call<Song>(`/projects/${id}/takes/${takeId}/vocals/move`, json("POST", body)),
   splitVocals: (id: string, takeId: string) => call<Song>(`/projects/${id}/takes/${takeId}/vocals/split`, json("POST", {})),
-  unmuteVocals: (id: string, takeId: string) => call<Song>(`/projects/${id}/takes/${takeId}/vocals/unmute`, json("POST", {})),
+  setVocalsOn: (id: string, takeId: string, on: boolean) =>
+    call<Song>(`/projects/${id}/takes/${takeId}/vocals/on`, json("PUT", { on })),
   beatSwitch: (id: string, takeId: string, body: SwitchBody) =>
     call<Song>(`/projects/${id}/takes/${takeId}/beat-switch`, json("POST", body)),
   ownLead: (
@@ -107,6 +108,10 @@ export const api = {
     takeId: string,
     body: { instrument: string; start_bar: number; end_bar: number; count: number },
   ) => call<Song>(`/projects/${id}/takes/${takeId}/instrument`, json("POST", body)),
+  setSections: (id: string, takeId: string, sections: TakeSection[]) =>
+    call<Song>(`/projects/${id}/takes/${takeId}/sections`, json("PUT", { sections })),
+  rearrange: (id: string, takeId: string, body: { order: number[]; smooth: boolean; fresh?: number[] }) =>
+    call<Song>(`/projects/${id}/takes/${takeId}/rearrange`, json("POST", body)),
   stemsUrl: (id: string, takeId: string) => `/api/projects/${id}/takes/${takeId}/stems`,
   engineStop: () => call<Meta["engine"]>("/engine/stop", json("POST")),
   audioUrl: (id: string, takeId: string, v = "") =>

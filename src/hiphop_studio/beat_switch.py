@@ -31,6 +31,7 @@ from .projects import ProjectError, Song, Take
 from .prompt import build_prompt, preset_brief
 from .queue import JobRecord
 from .regions import bar_sample
+from .sectionmap import take_arrangement
 from .stems import split_drums_music
 from .studio import StudioService, _read, _stereo, _to_sr
 
@@ -117,7 +118,7 @@ class BeatSwitchService:
         text, removed = filter_text(spec.notes, brief_b.subgenre) if spec.notes else ("", [])
         brief_b = brief_b.model_copy(update={"notes": text})
         bars_b = parent.bars - spec.bar + 1
-        remaining = _sections_from(song.arrangement, spec.bar)
+        remaining = _sections_from(take_arrangement(song, parent), spec.bar)
         prompt = build_prompt(brief_b, Arrangement(sections=remaining))
         tempo = parent.tempo.with_switch(spec.bar, brief_b.bpm)
         tempo_map = None if tempo.uniform_bpm is not None else tempo.to_list()

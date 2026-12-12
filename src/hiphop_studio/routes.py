@@ -112,12 +112,29 @@ class CopyRequest(BaseModel):
     lanes: list[str] | None = None
 
 
+class SectionsRequest(BaseModel):
+    sections: list[dict[str, Any]] = Field(min_length=1, max_length=64)
+
+
+class RearrangeRequest(BaseModel):
+    # indexes into the take's sections: a section may repeat (to add one) or be left out
+    order: list[int] = Field(min_length=1, max_length=64)
+    smooth: bool = True  # repaint the bars around each new join so the song flows across it
+    fresh: list[int] = Field(default_factory=list, max_length=64)  # positions made as new music
+
+
 class VocalRequest(BaseModel):
     layer: str | None = None  # None with no preset: the whole vocal plan
     preset: str | None = None
     start_bar: int | None = Field(None, ge=1, le=128)
     end_bar: int | None = Field(None, ge=1, le=128)
     count: int = Field(1, ge=1, le=4)
+    # section id to lead lyrics, from the Studio: the whole run, with the lead singing these words
+    lyrics: dict[str, str] | None = Field(None, max_length=64)
+
+
+class VocalsOnRequest(BaseModel):
+    on: bool
 
 
 class ClearRequest(BaseModel):
@@ -395,6 +412,14 @@ def build_router(
             )
         )
 
+    @router.put("/projects/{song_id}/takes/{take_id}/sections")
+    def set_sections(song_id: str, take_id: str, req: SectionsRequest) -> Song:
+        return guard(lambda: studio.set_sections(song_id, take_id, req.sections))
+
+    @router.post("/projects/{song_id}/takes/{take_id}/rearrange", status_code=202)
+    def rearrange(song_id: str, take_id: str, req: RearrangeRequest) -> Song:
+        return guard(lambda: studio.rearrange(song_id, take_id, req.order, req.smooth, req.fresh))
+
     @router.post("/projects/{song_id}/takes/{take_id}/vocals", status_code=202)
     def make_vocals(song_id: str, take_id: str, req: VocalRequest) -> Song:
         label, layer, overrides = "Vocals from the plan", req.layer, None
@@ -408,9 +433,19 @@ def build_router(
             overrides = Overrides(**dict(preset.overrides))
         elif layer is not None:
             label = f"{LAYER_LABEL.get(layer, layer)} from the plan"
+        elif req.lyrics is not None:
+            label = "Vocals from your lyrics"
         return guard(
             lambda: vocals.run(
-                song_id, take_id, layer, label, req.start_bar, req.end_bar, overrides, req.count
+                song_id,
+                take_id,
+                layer,
+                label,
+                req.start_bar,
+                req.end_bar,
+                overrides,
+                req.count,
+                lyrics=req.lyrics,
             )
         )
 
@@ -430,9 +465,9 @@ def build_router(
     def split_vocals(song_id: str, take_id: str) -> Song:
         return guard(lambda: vocals.split_and_mute(song_id, take_id))
 
-    @router.post("/projects/{song_id}/takes/{take_id}/vocals/unmute", status_code=201)
-    def unmute_vocals(song_id: str, take_id: str) -> Song:
-        return guard(lambda: vocals.unmute(song_id, take_id))
+    @router.put("/projects/{song_id}/takes/{take_id}/vocals/on")
+    def vocals_on(song_id: str, take_id: str, req: VocalsOnRequest) -> Song:
+        return guard(lambda: vocals.set_vocals_on(song_id, take_id, req.on))
 
     @router.post("/projects/{song_id}/takes/{take_id}/own-lead", status_code=201)
     def own_lead(song_id: str, take_id: str, req: OwnLeadRequest) -> Song:

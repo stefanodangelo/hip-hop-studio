@@ -177,6 +177,73 @@ COMFY_OBJECT_INFO: dict[str, Any] = {
         },
         "output": [],
     },
+    "ACEStep15TaskTextEncode": {
+        "input": {
+            "required": {"clip": ["CLIP"], "text": ["STRING", {}], "task_type": [["repaint"]]},
+            "optional": {
+                "track_name": [["None"]],
+                "lyrics": ["STRING", {}],
+                "bpm": ["INT", {}],
+                "duration": ["FLOAT", {}],
+                "keyscale": [[]],
+                "timesignature": [[]],
+                "language": [[]],
+                "seed": ["INT", {}],
+                "cfg_scale": ["FLOAT", {}],
+                "temperature": ["FLOAT", {}],
+                "top_p": ["FLOAT", {}],
+                "top_k": ["INT", {}],
+                "min_p": ["FLOAT", {}],
+            },
+        },
+        "output": ["CONDITIONING"],
+    },
+    "LoadAudio": {"input": {"required": {"audio": [[]]}}, "output": ["AUDIO"]},
+    "VAEEncodeAudio": {
+        "input": {"required": {"audio": ["AUDIO"], "vae": ["VAE"]}},
+        "output": ["LATENT"],
+    },
+    "ACEStep15NativeEditGuider": {
+        "input": {
+            "required": {
+                "model": ["MODEL"],
+                "positive": ["CONDITIONING"],
+                "negative": ["CONDITIONING"],
+                "source_latents": ["LATENT"],
+                "cfg": ["FLOAT", {}],
+            },
+            "optional": {
+                "repaint_start_seconds": ["FLOAT", {}],
+                "repaint_end_seconds": ["FLOAT", {}],
+            },
+        },
+        "output": ["GUIDER", "LATENT"],
+    },
+    "RandomNoise": {"input": {"required": {"noise_seed": ["INT", {}]}}, "output": ["NOISE"]},
+    "KSamplerSelect": {"input": {"required": {"sampler_name": [["euler"]]}}, "output": ["SAMPLER"]},
+    "BasicScheduler": {
+        "input": {
+            "required": {
+                "model": ["MODEL"],
+                "scheduler": [["simple"]],
+                "steps": ["INT", {}],
+                "denoise": ["FLOAT", {}],
+            }
+        },
+        "output": ["SIGMAS"],
+    },
+    "SamplerCustomAdvanced": {
+        "input": {
+            "required": {
+                "noise": ["NOISE"],
+                "guider": ["GUIDER"],
+                "sampler": ["SAMPLER"],
+                "sigmas": ["SIGMAS"],
+                "latent_image": ["LATENT"],
+            }
+        },
+        "output": ["LATENT", "LATENT"],
+    },
 }
 
 

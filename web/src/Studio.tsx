@@ -4,7 +4,9 @@ import { makeEvent } from "./Arrangement";
 import { Field, Head, Seg } from "./controls";
 import { HELP } from "./help";
 import { barAtS, barStartS } from "./tempo";
-import type { AnyLane, ArrEvent, Arrangement as Arr, Asset, Meta, SwitchBody, Take, VocalLane } from "./types";
+import type { AnyLane, ArrEvent, Arrangement as Arr, Asset, Meta, Section, SwitchBody, Take, TakeSection, VocalLane } from "./types";
+import SectionsPanel from "./SectionsPanel";
+import StudioVocals from "./StudioVocals";
 
 const laneName = (id: string, meta: Meta) =>
   meta.vocals.layers.find((l) => l.id === id)?.label ??
@@ -67,6 +69,28 @@ export function resolveRegion(
 const VOCALS: VocalLane[] = ["lead", "adlibs", "vocalisms"];
 const vocalsMuted = (t: Take) => (t.muted ?? []).some((x) => VOCALS.includes(x as VocalLane));
 
+/** A take's sections as {id, kind, bars, name}. Same rules as sectionmap.take_sections: a take made
+ *  before sections were recorded gets the plan's ids by position. Each keeps the vocal plan of the
+ *  Arrange section it came from. */
+export function takeSections(take: Take | null, plan: Arr): Section[] {
+  const byId = new Map(plan.sections.map((s) => [s.id, s]));
+  const blank = plan.sections[0]?.vocals;
+  const src: TakeSection[] =
+    take?.sections ??
+    (take?.structure && take.structure.length !== plan.sections.length
+      ? take.structure.map((s, i) => ({ id: `sec${i + 1}`, kind: s.kind, bars: s.bars, name: "" }))
+      : (take?.structure ?? plan.sections).map((s, i) => ({
+          id: plan.sections[i]?.id ?? `sec${i + 1}`,
+          kind: s.kind,
+          bars: s.bars,
+          name: plan.sections[i]?.name ?? "",
+        })));
+  return src.map((x) => ({ ...x, vocals: (byId.get(x.id)?.vocals ?? blank) as Section["vocals"] }));
+}
+
+const sectionLabel = (s: { kind: string; name?: string }, meta: Meta) =>
+  s.name || meta.arrangement.section_kinds.find((k) => k.id === s.kind)?.label || s.kind;
+
 const spanText = (t: Take) =>
   t.edit ? (t.edit.start_bar === t.edit.end_bar ? `bar ${t.edit.start_bar}` : `bars ${t.edit.start_bar}–${t.edit.end_bar}`) : "";
 
@@ -111,14 +135,17 @@ type Props = {
 };
 
 export default function Studio(p: Props) {
-  const { meta, arrangement } = p;
+  const { meta } = p;
+  const plan = p.arrangement; // the Arrange step's plan; the Studio uses the song's own sections
   const studio = meta.studio;
-  const total = arrangement.sections.reduce((n, s) => n + s.bars, 0);
+  const planTotal = plan.sections.reduce((n, s) => n + s.bars, 0);
   const songTakes = useMemo(() => p.takes.filter((t) => t.kind === "song" && t.status === "ok" && t.lanes), [p.takes]);
 
   const [rootId, setRootId] = useState<string | null>(null);
+  // "+" on a section: add one after it, a repeat of a section or new music modelled on one
+  const [adding, setAdding] = useState<{ after: number; from: number; fresh: boolean } | null>(null);
   const [start, setStart] = useState(1);
-  const [end, setEnd] = useState(Math.min(8, Math.max(total, 1)));
+  const [end, setEnd] = useState(Math.min(8, Math.max(planTotal, 1)));
   const [anchor, setAnchor] = useState<number | null>(null);
   const [snap, setSnap] = useState<"section" | "bar">("section");
   const [presetId, setPresetId] = useState("harder_drums");
@@ -189,13 +216,18 @@ export default function Studio(p: Props) {
     }
     return cur;
   }, [start0, songTakes]);
+  // the song's sections as they are in its audio (fixed or rearranged here), with the plan's events
+  const arrangement: Arr = useMemo(() => ({ ...plan, sections: takeSections(base, plan) }), [base, plan]);
+  const total = arrangement.sections.reduce((n, s) => n + s.bars, 0);
   const preset = studio.presets.find((x) => x.id === presetId) ?? studio.presets[0];
 
+  // the vocals switch changes the mix of the same take, so it is part of the audio's address
+  const audioVersion = `${p.version}${base && vocalsMuted(base) ? "-novox" : ""}`;
   // a finished edit is a new file: carry on from the same place, playing if it was
   useEffect(() => {
     resumeRef.current = playing;
     setPlaying(false);
-  }, [base?.id, p.version]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [base?.id, audioVersion]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // keep the playhead in view on a long song
   const headBar = Math.floor(barAtS(base?.tempo_map, p.bpm, pos) + 1e-6);
@@ -301,7 +333,7 @@ export default function Studio(p: Props) {
         setNote(`Cleared bars ${start}–${end}.`);
       } else if (preset.job === "event") {
         const e: ArrEvent = { ...makeEvent("only_808", start, null), length_bars: end - start + 1 };
-        p.onArrangement({ ...arrangement, events: [...arrangement.events, e] });
+        p.onArrangement({ ...plan, events: [...plan.events, e] });
         setNote("Added an 808-only event. Edit or remove it in the Arrange step.");
       } else {
         const s = await api.edit(p.songId, base.id, {
@@ -376,27 +408,6 @@ export default function Studio(p: Props) {
     }
   };
   const hasVocalLanes = (["lead", "adlibs", "vocalisms"] as VocalLane[]).some((l) => base.lanes?.[l]);
-  const muted = vocalsMuted(base);
-  const doSplit = async () => {
-    setNote(null);
-    try {
-      const s = await api.splitVocals(p.songId, base.id);
-      p.onSong(s.takes);
-      setNote("Muting the vocals. The song then plays and exports as the instrumental.");
-    } catch (e) {
-      p.onError(e);
-    }
-  };
-  const doUnmute = async () => {
-    setNote(null);
-    try {
-      const s = await api.unmuteVocals(p.songId, base.id);
-      p.onSong(s.takes);
-      setNote("The vocals play again.");
-    } catch (e) {
-      p.onError(e);
-    }
-  };
   const map = base.tempo_map;
   // the epsilon keeps a seek to a bar line from reading as the end of the bar before
   const curBar = Math.min(total + 0.999, barAtS(map, p.bpm, pos) + 1e-6);
@@ -405,11 +416,11 @@ export default function Studio(p: Props) {
     return arrangement.sections.map((s) => {
       const first = b;
       b += s.bars;
-      return { first, kind: s.kind };
+      return { first, kind: s.kind, name: s.name };
     });
   })();
   const here = [...sectionStarts].reverse().find((s) => s.first <= curBar);
-  const hereLabel = here ? meta.arrangement.section_kinds.find((k) => k.id === here.kind)?.label ?? here.kind : "";
+  const hereLabel = here ? sectionLabel(here, meta) : "";
   const selFromS = barStartS(map, p.bpm, shown.start);
   const selToS = barStartS(map, p.bpm, shown.end + 1);
   loopRef.current = loopSel ? { from: selFromS, to: selToS } : null;
@@ -475,9 +486,44 @@ export default function Studio(p: Props) {
     return (
       `Song take ${first.number}` +
       (edits ? ` · ${edits} edit${edits > 1 ? "s" : ""}, last ${t.edit?.label ?? ""}` : "") +
-      (vocalsMuted(t) ? " · vocals muted" : "")
+      (vocalsMuted(t) ? " · vocals off" : "")
     );
   };
+  // adding and removing sections rebuilds the song from its own audio, like a rearrange
+  const reorder = async (order: number[], fresh: number[], done: string) => {
+    setNote(null);
+    try {
+      const s = await api.rearrange(p.songId, base.id, { order, smooth: true, fresh });
+      p.onSong(s.takes);
+      setNote(done);
+    } catch (e) {
+      p.onError(e);
+    }
+  };
+  const removeSection = async (i: number) => {
+    const s = arrangement.sections[i];
+    const first = arrangement.sections.slice(0, i).reduce((n, x) => n + x.bars, 1);
+    const what = `${sectionLabel(s, meta)}, bars ${first}–${first + s.bars - 1}`;
+    if (!window.confirm(`Remove the ${what}? The song gets ${s.bars} bars shorter and the join is smoothed.`)) return;
+    const order = arrangement.sections.map((_x, k) => k).filter((k) => k !== i);
+    await reorder(order, [], `Removing the ${what}.`);
+  };
+  const addSection = async () => {
+    if (!adding) return;
+    const order = arrangement.sections.map((_x, k) => k);
+    order.splice(adding.after + 1, 0, adding.from);
+    const src = arrangement.sections[adding.from];
+    setAdding(null);
+    await reorder(
+      order,
+      adding.fresh ? [adding.after + 1] : [],
+      adding.fresh
+        ? `Making a new ${sectionLabel(src, meta)} of ${src.bars} bars, then fitting it in.`
+        : `Adding a repeat of the ${sectionLabel(src, meta)}.`,
+    );
+  };
+  const addedBars = adding ? arrangement.sections[adding.from]?.bars ?? 0 : 0;
+
   const undo = () => {
     if (!base.edit) return;
     if (!window.confirm(`Undo "${base.edit.label}, ${spanText(base)}"? It cannot be redone.`)) return;
@@ -528,7 +574,9 @@ export default function Studio(p: Props) {
               ) : (
                 <>
                   <strong>{t.edit?.label}</strong>, {spanText(t)}:{" "}
-                  {t.status === "queued"
+                  {t.edit?.kind === "rearrange"
+                    ? `smoothing the joins… ${t.edit.steps_done ?? 0}/${t.edit.steps_total ?? "?"}`
+                    : t.status === "queued"
                     ? "waiting…"
                     : t.status === "processing"
                       ? "splicing it in…"
@@ -549,6 +597,31 @@ export default function Studio(p: Props) {
           </div>
         ))}
       </section>
+
+      <SectionsPanel
+        meta={meta}
+        sections={arrangement.sections}
+        busy={p.busy}
+        onSave={async (sections) => {
+          setNote(null);
+          try {
+            const s = await api.setSections(p.songId, base.id, sections);
+            p.onSong(s.takes);
+          } catch (e) {
+            p.onError(e);
+          }
+        }}
+        onRearrange={async (order, smooth) => {
+          setNote(null);
+          try {
+            const s = await api.rearrange(p.songId, base.id, { order, smooth });
+            p.onSong(s.takes);
+            setNote(smooth ? "Rebuilding the song in the new order, then smoothing each join." : "Rebuilt the song in the new order.");
+          } catch (e) {
+            p.onError(e);
+          }
+        }}
+      />
 
       <section className="panel">
         <div className="row-head">
@@ -593,20 +666,40 @@ export default function Studio(p: Props) {
               <span className="g-label" />
               {(() => {
                 let b = 1;
-                return arrangement.sections.map((s) => {
+                return arrangement.sections.map((s, i) => {
                   const first = b;
                   b += s.bars;
                   return (
-                    <button
-                      type="button"
-                      key={s.id}
-                      className={`g-sec k-${s.kind}`}
-                      style={{ width: s.bars * BAR_W }}
-                      onClick={() => pick(first)}
-                      aria-label={`Select ${s.kind}, bars ${first} to ${first + s.bars - 1}`}
-                    >
-                      {meta.arrangement.section_kinds.find((k) => k.id === s.kind)?.label} · {first}
-                    </button>
+                    <div key={`${s.id}-${i}`} className={`g-sec-wrap k-${s.kind}`} style={{ width: s.bars * BAR_W }}>
+                      <button
+                        type="button"
+                        className={`g-sec k-${s.kind}`}
+                        onClick={() => pick(first)}
+                        aria-label={`Select ${s.kind}, bars ${first} to ${first + s.bars - 1}`}
+                      >
+                        {sectionLabel(s, meta)} · {first}
+                      </button>
+                      <button
+                        type="button"
+                        className="g-sec-tool"
+                        aria-label={`Add a section after ${sectionLabel(s, meta)} at bar ${first}`}
+                        title="Add a section after this one"
+                        disabled={p.busy}
+                        onClick={() => setAdding({ after: i, from: i, fresh: true })}
+                      >
+                        +
+                      </button>
+                      <button
+                        type="button"
+                        className="g-sec-tool"
+                        aria-label={`Remove ${sectionLabel(s, meta)} at bar ${first}`}
+                        title="Remove this section"
+                        disabled={p.busy || arrangement.sections.length < 2}
+                        onClick={() => void removeSection(i)}
+                      >
+                        −
+                      </button>
+                    </div>
                   );
                 });
               })()}
@@ -644,6 +737,56 @@ export default function Studio(p: Props) {
           </Field>
         </div>
         {anchor !== null && <p className="muted small">Tap the last bar of the selection.</p>}
+        {adding && (
+          <div className="add-section" role="group" aria-label="Add a section">
+            <p className="small">
+              <strong>Add a section after the {sectionLabel(arrangement.sections[adding.after], meta)}</strong>: the song gets {addedBars} bars
+              longer ({total} → {total + addedBars}).
+            </p>
+            <div className="row">
+              <Field label="Like" info={HELP.addSection}>
+                <select
+                  aria-label="Section to model it on"
+                  value={adding.from}
+                  onChange={(e) => setAdding({ ...adding, from: Number(e.target.value) })}
+                >
+                  {arrangement.sections.map((s, k) => (
+                    <option key={`${s.id}-${k}`} value={k}>
+                      {sectionLabel(s, meta)}, bars {arrangement.sections.slice(0, k).reduce((n, x) => n + x.bars, 1)}–
+                      {arrangement.sections.slice(0, k + 1).reduce((n, x) => n + x.bars, 0)} ({s.bars} bars)
+                    </option>
+                  ))}
+                </select>
+              </Field>
+              <Field label="Make it" info={HELP.addSection}>
+                <Seg
+                  value={adding.fresh ? "new" : "repeat"}
+                  options={[
+                    { id: "new", label: "New music" },
+                    { id: "repeat", label: "A repeat" },
+                  ]}
+                  onChange={(v) => setAdding({ ...adding, fresh: v === "new" })}
+                />
+              </Field>
+            </div>
+            <p className="muted small">
+              {adding.fresh
+                ? "The engine makes new bars in the same sound and groove, flowing from what comes before. It starts without vocals; add them with the vocal presets."
+                : "An exact copy of that section's audio, vocals included, with the joins smoothed."}
+            </p>
+            <div className="actions">
+              <button type="button" className="primary" disabled={p.busy || (adding.fresh && addedBars > studio.max_region_bars)} onClick={() => void addSection()}>
+                Add the section
+              </button>
+              <button type="button" onClick={() => setAdding(null)}>
+                Cancel
+              </button>
+            </div>
+            {adding.fresh && addedBars > studio.max_region_bars && (
+              <p className="small bad">New music is at most {studio.max_region_bars} bars at a time; pick a shorter section or a repeat.</p>
+            )}
+          </div>
+        )}
       </section>
 
       <section className="panel">
@@ -737,35 +880,16 @@ export default function Studio(p: Props) {
         {note && <p className="check ok">{note}</p>}
       </section>
 
-      <section className="panel" aria-label="Vocals and instrumental">
-        <Head title="Vocals and instrumental" info={HELP.splitVocals} />
-        {muted ? (
-          <>
-            <p className="check ok">
-              The vocals are muted in this version: its mix, stems and exports are the instrumental.
-            </p>
-            <div className="actions">
-              <a className="btn" href={api.exportUrl(p.songId, base.id, "wav")} download>
-                Export instrumental (WAV)
-              </a>
-              <button type="button" disabled={p.busy} onClick={() => void doUnmute()}>
-                Unmute vocals
-              </button>
-            </div>
-          </>
-        ) : (
-          <>
-            <p className="muted small">
-              {hasVocalLanes
-                ? "Mutes the Lead, Ad-libs and Vocalisms lanes. Unmute or Undo brings them back."
-                : "Looks for singing inside the Music or Sample lane, moves it to Lead and Ad-libs lanes and mutes them. It needs the engine."}
-            </p>
-            <button type="button" disabled={p.busy} onClick={() => void doSplit()}>
-              Split vocals and mute
-            </button>
-          </>
-        )}
-      </section>
+      <StudioVocals
+        songId={p.songId}
+        meta={meta}
+        base={base}
+        sections={arrangement.sections}
+        busy={p.busy}
+        working={pending.some((t) => t.status !== "failed")}
+        onSong={p.onSong}
+        onError={p.onError}
+      />
 
       <section className="panel">
         <Head title="Your own lead" info={HELP.ownLead} />
@@ -895,7 +1019,7 @@ export default function Studio(p: Props) {
         <audio
           ref={audioRef}
           preload="auto"
-          src={api.audioUrl(p.songId, base.id, p.version)}
+          src={api.audioUrl(p.songId, base.id, audioVersion)}
           onLoadedMetadata={(e) => {
             const el = e.currentTarget;
             setDur(el.duration || 0);

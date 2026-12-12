@@ -98,6 +98,10 @@ class SketchService:
                     take.structure = [
                         {"kind": sec.kind, "bars": sec.bars} for sec in arrangement.sections
                     ]
+                    take.sections = [
+                        {"id": sec.id, "kind": sec.kind, "bars": sec.bars, "name": sec.name}
+                        for sec in arrangement.sections
+                    ]
                 s.takes.append(take)
                 created.append(take)
 

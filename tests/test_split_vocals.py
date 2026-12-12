@@ -56,12 +56,34 @@ def test_muting_the_vocal_lanes_makes_the_mix_and_export_instrumental(minimax_se
         again = client.post(f"/api/projects/{sid}/takes/{quiet['id']}/vocals/split")
         assert again.status_code == 409  # already muted
 
-        back = client.post(f"/api/projects/{sid}/takes/{quiet['id']}/vocals/unmute")
-        assert back.status_code == 201, back.text
-        loud2 = child_of(client, sid, quiet["id"], "unmute")
-        assert loud2["muted"] == [] and loud2["status"] == "ok"
-        nothing = client.post(f"/api/projects/{sid}/takes/{loud2['id']}/vocals/unmute")
-        assert nothing.status_code == 409
+        n_takes = len(client.get(f"/api/projects/{sid}").json()["takes"])
+        back = client.put(f"/api/projects/{sid}/takes/{quiet['id']}/vocals/on", json={"on": True})
+        assert back.status_code == 200, back.text
+        takes = back.json()["takes"]
+        assert len(takes) == n_takes  # a switch, not a new version
+        assert next(t for t in takes if t["id"] == quiet["id"])["muted"] == []
+        loud2 = client.get(f"/api/projects/{sid}/takes/{quiet['id']}/export?format=wav")
+        assert "instrumental" not in loud2.headers["content-disposition"]
+
+
+def test_the_vocals_switch_turns_vocals_off_and_on_in_place(minimax_settings):
+    app, _, _ = make_ctx(minimax_settings, vocals=True)
+    with TestClient(app) as client:
+        sid = new_draft_song(client, sung_arrangement(), vocals={"layers": ["lead", "adlibs"]})
+        client.post(f"/api/projects/{sid}/generate-song", json={"takes": 1})
+        base = wait_ok(client, sid)["takes"][0]
+        url = f"/api/projects/{sid}/takes/{base['id']}/vocals/on"
+
+        off = client.put(url, json={"on": False})
+        assert off.status_code == 200, off.text
+        [t] = [t for t in off.json()["takes"] if t["id"] == base["id"]]
+        assert sorted(t["muted"]) == ["adlibs", "lead"]
+        out = client.get(f"/api/projects/{sid}/takes/{base['id']}/export?format=wav")
+        assert "instrumental" in out.headers["content-disposition"]
+
+        on = client.put(url, json={"on": True})
+        [t] = [t for t in on.json()["takes"] if t["id"] == base["id"]]
+        assert t["muted"] == []
 
 
 def test_an_edit_of_a_muted_version_stays_muted(minimax_settings):

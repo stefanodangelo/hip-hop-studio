@@ -18,9 +18,20 @@ import numpy as np
 import soundfile as sf
 from scipy import signal
 
-from .arrangement import ALL_LANES, LANE_LABELS, LANES, is_lane, lane_label, order_lanes
+from .arrangement import (
+    ALL_LANES,
+    LANE_LABELS,
+    LANES,
+    MAX_TOTAL_BARS,
+    VOCAL_LANES,
+    is_lane,
+    lane_label,
+    new_id,
+    order_lanes,
+)
 from .banned import filter_text
 from .jobs import JobSpec, JobType
+from .phrases import SECTION_LABELS
 from .projects import NotFound, ProjectError, ProjectStore, Song, Take
 from .prompt import INSTRUMENTAL_LYRICS
 from .queue import JobRecord
@@ -38,9 +49,18 @@ from .regions import (
     window_for,
 )
 from .render import write_flac
+from .sectionmap import (
+    check_sections,
+    first_bars,
+    joins_for,
+    rearrange_audio,
+    take_arrangement,
+    take_sections,
+)
 from .sketch import BUSY, MAX_PENDING, SketchService
 from .songrender import SongRenderer
 from .stems import split_drums_music
+from .tempomap import TempoMap
 
 log = logging.getLogger(__name__)
 MIN_MATCH = 0.3  # below this the timing check is not trusted and nothing is shifted
@@ -240,8 +260,8 @@ def resolve_region(
     return region
 
 
-def section_end_for(song: Song, bar: int) -> int | None:
-    for _sec, first, last in song.arrangement.section_ranges():
+def section_end_for(song: Song, take: Take, bar: int) -> int | None:
+    for _sec, first, last in take_arrangement(song, take).section_ranges():
         if first <= bar <= last:
             return last
     return None
@@ -345,7 +365,8 @@ class StudioService:
                     caption=parent.caption, key=parent.key, bpm=parent.bpm, kind="song",
                     tempo_map=parent.tempo_map, bars=parent.bars, structure=parent.structure, grid=parent.grid,
                     split=parent.split, parent=parent.id, edit=dict(edit), status=status,  # type: ignore[arg-type]
-                    muted=list(parent.muted),
+                    muted=list(parent.muted), sections=take_sections(s, parent),
+                    lyrics=dict(parent.lyrics) if parent.lyrics else None,
                 )  # fmt: skip
                 for k, v in (extra or {}).items():
                     setattr(take, k, v)
@@ -379,7 +400,7 @@ class StudioService:
         if not 1 <= count <= 4:
             raise ProjectError("takes per edit must be 1 to 4")
         region = resolve_region(
-            preset, start_bar, end_bar, section_end_for(song, start_bar), parent.bars
+            preset, start_bar, end_bar, section_end_for(song, parent, start_bar), parent.bars
         )
         target = self._check_lanes(lanes or list(preset.lanes))
         text, removed = (
@@ -484,51 +505,10 @@ class StudioService:
         try:
             assert take.edit and parent.bars
             lanes, sr = self._lane_audio(song_id, parent)
-            n = len(lanes["drums"])
             region = Region(take.edit["start_bar"], take.edit["end_bar"])
-            w0 = bar_sample(window.start, n, parent.tempo)
-            w1 = bar_sample(window.end + 1, n, parent.tempo)
-            s = bar_sample(region.start, n, parent.tempo)
-            e = bar_sample(region.end + 1, n, parent.tempo)
-
-            new, nsr = _read(raw)
-            new = _to_sr(_stereo(new), nsr, sr)
-            report: dict[str, Any] = {}
-            want = w1 - w0
-            if abs(len(new) - want) > sr * 0.05:
-                report["length_note"] = (
-                    f"the engine returned {len(new) / sr:.2f} s for {want / sr:.2f} s of window"
-                )
-            new = new[:want] if len(new) >= want else np.pad(new, ((0, want - len(new)), (0, 0)))
-
-            old_mix = beat_mix(lanes)[w0:w1]
-            # context = the window without the region, which the engine was told to keep
-            ctx = np.zeros(len(old_mix), dtype=bool)
-            ctx[: s - w0] = True
-            ctx[e - w0 :] = True
-            report["context_s"] = round(float(ctx.sum()) / sr, 2)
-            shift_ms, match = 0.0, 0.0
-            if ctx.sum() >= sr // 2:
-                # compare the longer of the two context stretches, which the engine should have kept
-                before, after = s - w0, w1 - e
-                if before >= after:
-                    a_old, a_new = old_mix[:before], new[:before]
-                else:
-                    a_old, a_new = old_mix[e - w0 :], new[e - w0 :]
-                lag, match = measure_shift(a_old, a_new, sr)
-                if match >= MIN_MATCH and MIN_SHIFT_MS <= abs(lag) * 1000 <= MAX_SHIFT_MS:
-                    new = shift_audio(new, -int(round(lag * sr)))
-                    shift_ms = lag * 1000
-                gain = level_gain(old_mix[ctx], new[ctx])
-                new = (new * gain).astype("float32")
-                report["gain_db"] = round(float(20 * np.log10(gain)), 2)
-            report.update(shift_ms=round(shift_ms, 1), timing_match=round(float(match), 2))
-
-            split = split_drums_music(new, sr)
-            parts = {"drums": split.drums, "music": split.music}
-            out = dict(lanes)  # vocal lanes ride along unchanged
-            for name in take.edit["lanes"]:
-                out[name] = splice(lanes[name], parts[name], w0, s, e, sr)
+            out, report = self._repaint_into(
+                lanes, sr, parent, window, region, take.edit["lanes"], raw
+            )
             self._save(
                 song_id,
                 take,
@@ -543,9 +523,73 @@ class StudioService:
         finally:
             self._release_source(src)
 
+    def _repaint_into(
+        self,
+        lanes: dict[str, np.ndarray],
+        sr: int,
+        parent: Take,
+        window: Region,
+        region: Region,
+        target: list[str],
+        raw: Path,
+    ) -> tuple[dict[str, np.ndarray], dict[str, Any]]:
+        """Splice the engine's repaint of `window` into `lanes` over `region`, for the `target`
+        lanes, after matching its level and timing to the context bars it should have kept."""
+        n = len(lanes["drums"])
+        w0 = bar_sample(window.start, n, parent.tempo)
+        w1 = bar_sample(window.end + 1, n, parent.tempo)
+        s = bar_sample(region.start, n, parent.tempo)
+        e = bar_sample(region.end + 1, n, parent.tempo)
+        new, nsr = _read(raw)
+        new = _to_sr(_stereo(new), nsr, sr)
+        report: dict[str, Any] = {}
+        want = w1 - w0
+        if abs(len(new) - want) > sr * 0.05:
+            report["length_note"] = (
+                f"the engine returned {len(new) / sr:.2f} s for {want / sr:.2f} s of window"
+            )
+        new = new[:want] if len(new) >= want else np.pad(new, ((0, want - len(new)), (0, 0)))
+
+        old_mix = beat_mix(lanes)[w0:w1]
+        # context = the window without the region, which the engine was told to keep
+        ctx = np.zeros(len(old_mix), dtype=bool)
+        ctx[: s - w0] = True
+        ctx[e - w0 :] = True
+        report["context_s"] = round(float(ctx.sum()) / sr, 2)
+        shift_ms, match = 0.0, 0.0
+        if ctx.sum() >= sr // 2:
+            # compare the longer of the two context stretches, which the engine should have kept
+            before, after = s - w0, w1 - e
+            if before >= after:
+                a_old, a_new = old_mix[:before], new[:before]
+            else:
+                a_old, a_new = old_mix[e - w0 :], new[e - w0 :]
+            lag, match = measure_shift(a_old, a_new, sr)
+            if match >= MIN_MATCH and MIN_SHIFT_MS <= abs(lag) * 1000 <= MAX_SHIFT_MS:
+                new = shift_audio(new, -int(round(lag * sr)))
+                shift_ms = lag * 1000
+            gain = level_gain(old_mix[ctx], new[ctx])
+            new = (new * gain).astype("float32")
+            report["gain_db"] = round(float(20 * np.log10(gain)), 2)
+        report.update(shift_ms=round(shift_ms, 1), timing_match=round(float(match), 2))
+
+        split = split_drums_music(new, sr)
+        parts = {"drums": split.drums, "music": split.music}
+        out = dict(lanes)  # vocal lanes ride along unchanged
+        for name in target:
+            out[name] = splice(lanes[name], parts[name], w0, s, e, sr)
+        return out, report
+
     def _save(
         self, song_id: str, take: Take, lanes: dict[str, np.ndarray], sr: int, extra: dict[str, Any]
     ) -> None:
+        self._write(song_id, take, lanes, sr, extra)
+        self._finish_take(song_id, take.id)
+
+    def _write(
+        self, song_id: str, take: Take, lanes: dict[str, np.ndarray], sr: int, extra: dict[str, Any]
+    ) -> None:
+        """Write the take's lane files and mix; the take stays busy until _finish_take."""
         folder = self.store.audio_dir(song_id)
         files = {}
         for name in order_lanes(lanes):
@@ -561,13 +605,15 @@ class StudioService:
             "edit": edit, "analysis": extra,
         }  # fmt: skip
         self.base._mark(song_id, take.id, status="processing", **fields)
+
+    def _finish_take(self, song_id: str, take_id: str) -> None:
         # render now, so playing or switching to this take is instant
         try:
             song = self.store.load(song_id)
-            self.renderer.render_path(song, song.take(take.id))
+            self.renderer.render_path(song, song.take(take_id))
         except Exception as exc:  # noqa: BLE001 - it renders on demand anyway
-            log.warning("could not pre-render take %s: %s", take.id, exc)
-        self.base._mark(song_id, take.id, status="ok")
+            log.warning("could not pre-render take %s: %s", take_id, exc)
+        self.base._mark(song_id, take_id, status="ok")
 
     # -- copy from another section ---------------------------------------------------------------
     def copy_section(
@@ -646,6 +692,244 @@ class StudioService:
                 raise
             raise ProjectError(f"copy failed: {exc}") from None
         return self.store.load(song_id)
+
+    # -- section map and rearrange --------------------------------------------------------------
+    def set_sections(self, song_id: str, take_id: str, sections: list[dict[str, Any]]) -> Song:
+        """Fix where the sections are in a take, or rename them. The audio does not change, so
+        this changes the take itself rather than making a new one."""
+
+        def change(s: Song) -> None:
+            take = self._base_take(s, take_id)
+            assert take.bars
+            take.sections = check_sections(sections, take.bars)
+
+        return self.store.update(song_id, change)
+
+    def rearrange(
+        self,
+        song_id: str,
+        take_id: str,
+        order: list[int],
+        smooth: bool,
+        fresh: list[int] | None = None,
+    ) -> Song:
+        """A new take with the sections in `order` (indexes into the take's sections; a section
+        may repeat, or be left out, so the song can get longer or shorter). The audio is cut on the
+        bar lines and joined with a short crossfade. Then the engine works through the steps, one
+        after another: each position in `fresh` (a repeated section) is made again as new music
+        in the same sound, and with `smooth` the two bars around every other new join are
+        repainted, so the song flows across it instead of cutting."""
+        song = self.store.load(song_id)
+        parent = self._base_take(song, take_id)
+        assert parent.bars and parent.bpm
+        current = take_sections(song, parent)
+        fresh = sorted(set(fresh or []))
+        if not order or any(not 0 <= i < len(current) for i in order):
+            raise ProjectError("pick sections the song has")
+        if order == list(range(len(current))) and not fresh:
+            raise ProjectError("that is the order the song already has")
+        if any(not 0 <= k < len(order) for k in fresh):
+            raise ProjectError("a new section must be one of the sections in the new order")
+        if parent.tempo.uniform_bpm is None:
+            raise ProjectError("a song with a beat switch cannot be rearranged yet")
+        new_map = []
+        for k, i in enumerate(order):
+            x = dict(current[i])
+            if k in fresh:
+                if x["bars"] > MAX_REGION_BARS:
+                    raise ProjectError(f"a new section is at most {MAX_REGION_BARS} bars")
+                x.update(id=new_id(), name="")  # new music, so no lyrics of its own yet
+            new_map.append(x)
+        bars = sum(x["bars"] for x in new_map)
+        if not 4 <= bars <= MAX_TOTAL_BARS:
+            raise ProjectError(
+                f"the song must be 4 to {MAX_TOTAL_BARS} bars (this would be {bars})"
+            )
+        starts = first_bars(new_map)
+        steps: list[dict[str, Any]] = [
+            {"kind": "fresh", "start": starts[k], "end": starts[k] + new_map[k]["bars"] - 1,
+             "into": new_map[k]["kind"]}
+            for k in fresh
+        ]  # fmt: skip
+        # a new section is repainted with a bar of context each side, which already joins it
+        joins = [k for k in joins_for(order) if k not in fresh and k - 1 not in fresh]
+        if smooth:
+            steps += [
+                {"kind": "join", "start": starts[k] - 1, "end": starts[k], "into": new_map[k]["kind"]}
+                for k in joins
+            ]  # fmt: skip
+        removed = len(set(range(len(current))) - set(order))
+        added = len(order) - len(current) + removed
+        label = (
+            "Add a section" if added > 0 and not removed
+            else "Remove a section" if removed and added <= 0 and len(order) < len(current)
+            else "Rearrange sections"
+        )  # fmt: skip
+        edit = {
+            "kind": "rearrange", "preset": "rearrange", "label": label,
+            "start_bar": 1, "end_bar": bars, "lanes": list(LANES), "order": order,
+            "fresh": fresh, "joins": [starts[k] for k in joins], "smooth": smooth, "steps": steps,
+            "prompt": "", "removed": [], "failed": [], "steps_total": len(steps), "steps_done": 0,
+        }  # fmt: skip
+        updated, [take] = self._new_takes(
+            song_id, parent, 1, edit, "processing", extra={"sections": new_map, "bars": bars}
+        )
+        try:
+            lanes, sr = self._lane_audio(song_id, parent)
+            n = len(lanes["drums"])
+            spans = [
+                (bar_sample(b, n, parent.tempo), bar_sample(b + x["bars"], n, parent.tempo))
+                for b, x in zip(first_bars(current), current, strict=True)
+            ]
+            fade = max(1, int(sr * XFADE_MS / 2000))
+            out = {k: rearrange_audio(v, spans, order, fade) for k, v in lanes.items()}
+            # a new section's vocals would be the old words over new music: it starts without
+            m = len(out["drums"])
+            tempo = TempoMap.from_list(None, parent.bpm, bars)
+            for k in fresh:
+                a = bar_sample(starts[k], m, tempo)
+                b = bar_sample(starts[k] + new_map[k]["bars"], m, tempo)
+                for name in out:
+                    if name in VOCAL_LANES:
+                        out[name][a:b] = 0.0
+            self._write(song_id, take, out, sr, {"edit": {}, "notes": []})
+        except Exception as exc:  # noqa: BLE001
+            log.exception("rearrange failed for take %s", take.id)
+            self.base._mark(song_id, take.id, status="failed", error=f"rearrange failed: {exc}")
+            raise ProjectError(f"rearrange failed: {exc}") from None
+        if steps:
+            self._smooth_next(song_id, take.id, 0)
+        else:
+            self._finish_take(song_id, take.id)
+        return self.store.load(song_id)
+
+    def _smooth_next(self, song_id: str, take_id: str, k: int) -> None:
+        """Run step k of a rearranged take (make a section new, or repaint a join), or finish it
+        after the last."""
+        try:
+            song = self.store.load(song_id)
+            take = song.take(take_id)
+        except NotFound:
+            return  # deleted while it worked
+        assert take.edit and take.bars
+        steps: list[dict[str, Any]] = take.edit["steps"]
+        if k >= len(steps):
+            self._finish_take(song_id, take_id)
+            return
+        step = steps[k]
+        region = Region(step["start"], step["end"])
+        window = window_for(region, take.bars, tempo=take.tempo)
+        kind = SECTION_LABELS.get(step["into"], "next section").lower()
+        phrase = (
+            f"{kind}, a new part in the same sound, groove and key, flowing from what comes before"
+            if step["kind"] == "fresh"
+            else f"seamless transition into the {kind}, continuous groove, same sound"
+        )
+        src = self._write_source(song_id, take, window)
+        with self._lock:
+            self._sources[src] = 1
+        tempo = take.tempo
+        w0_s = tempo.start_s(window.start)
+        spec = JobSpec(
+            JobType.REPAINT,
+            seed=take.seed + k,
+            label=f"{song_id}/{take.id}/join{k + 1}",
+            prompt=f"{take.caption}, {phrase}",
+            lyrics=INSTRUMENTAL_LYRICS,
+            duration_s=tempo.start_s(window.end + 1) - w0_s,
+            bpm=round(tempo.bpm_at(region.start)),
+            key=take.key,
+            source_audio=src,
+            start_s=tempo.start_s(region.start) - w0_s,
+            end_s=tempo.start_s(region.end + 1) - w0_s,
+        )
+        self.base.jobs.submit(
+            self.base.backend,
+            spec,
+            out_dir=self.store.audio_dir(song_id) / "_tmp",
+            before=lambda: self.base.manager.ensure(self.base.backend),
+            on_start=lambda _r: self.base._mark(song_id, take_id, status="running"),
+            on_done=lambda r: self._smooth_done(song_id, take_id, k, region, window, src, r),
+        )
+
+    def _smooth_done(
+        self,
+        song_id: str,
+        take_id: str,
+        k: int,
+        region: Region,
+        window: Region,
+        src: Path,
+        record: JobRecord,
+    ) -> None:
+        result = record.result
+        assert result is not None
+        if result.status != "ok" or not result.outputs:
+            self._release_source(src)
+            self._join_failed(song_id, take_id, k, result.error or "the engine returned no audio")
+            return
+        raw = (
+            self.store.audio_dir(song_id)
+            / f"take-{take_id}-join{k + 1}{Path(result.outputs[0]).suffix}"
+        )
+        try:
+            shutil.move(result.outputs[0], str(raw))
+        except OSError as exc:
+            self._release_source(src)
+            self._join_failed(song_id, take_id, k, f"could not save audio: {exc}")
+            return
+        self.base._mark(song_id, take_id, status="processing")
+        self.base._post.submit(self._smooth_post, song_id, take_id, k, region, window, src, raw)
+
+    def _smooth_post(
+        self,
+        song_id: str,
+        take_id: str,
+        k: int,
+        region: Region,
+        window: Region,
+        src: Path,
+        raw: Path,
+    ) -> None:
+        try:
+            take = self.store.load(song_id).take(take_id)
+            lanes, sr = self._lane_audio(song_id, take)
+            out, report = self._repaint_into(lanes, sr, take, window, region, list(LANES), raw)
+            assert take.edit is not None
+            done = {**take.edit, "steps_done": k + 1}
+            step = take.edit["steps"][k]
+            done.setdefault("smoothed", []).append({**step, "bar": region.end, **report})
+            self._write(song_id, take, out, sr, {"edit": done, "notes": []})
+            raw.unlink(missing_ok=True)
+        except NotFound:
+            return
+        except Exception as exc:  # noqa: BLE001
+            log.exception("smoothing join %d of take %s failed", k + 1, take_id)
+            self._join_failed(song_id, take_id, k, str(exc))
+            return
+        finally:
+            self._release_source(src)
+        self._smooth_next(song_id, take_id, k + 1)
+
+    def _join_failed(self, song_id: str, take_id: str, k: int, error: str) -> None:
+        """A join the engine could not smooth keeps its plain crossfade; the others still run."""
+        try:
+            take = self.store.load(song_id).take(take_id)
+        except NotFound:
+            return
+        assert take.edit is not None
+        step = take.edit["steps"][k]
+        what = (
+            f"making bars {step['start']}–{step['end']} new"
+            if step["kind"] == "fresh"
+            else f"smoothing the join at bar {step['end']}"
+        )
+        failed = [
+            *take.edit.get("failed", []),
+            {"step": what, "error": error},
+        ]
+        self.base._mark(song_id, take_id, edit={**take.edit, "failed": failed, "steps_done": k + 1})
+        self._smooth_next(song_id, take_id, k + 1)
 
 
 __all__ = ["CONTEXT_BARS", "LANE_LABELS", "PRESETS", "StudioService", "preset_summary"]

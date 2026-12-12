@@ -117,9 +117,13 @@ export type Arrangement = { sections: Section[]; events: ArrEvent[]; levels: Par
 
 export type Asset = { name: string; duration_s: number; kind: "tag" | "vocal" | "sample" };
 
+export type TakeSection = { id: string; kind: string; bars: number; name: string };
+
 export type TakeEdit = {
-  kind: "repaint" | "copy" | "vocal" | "clear" | "own_lead" | "instrument" | "move" | "beat_switch";
+  kind: "repaint" | "copy" | "vocal" | "clear" | "own_lead" | "instrument" | "move" | "beat_switch" | "rearrange";
   switch?: { subgenre: string; bpm: number; key: string; feel: string };
+  joins?: number[]; // rearrange: the first bar of each section that follows a new one
+  smooth?: boolean; // rearrange: the engine repaints the bars around each join
   preset: string;
   label: string;
   start_bar: number;
@@ -155,10 +159,14 @@ export type Take = {
   kind: "sketch" | "song";
   bars: number | null;
   structure: { kind: string; bars: number }[] | null;
+  /** The sections as they are in the audio; each keeps the id of the Arrange section it came from. */
+  sections?: TakeSection[] | null;
   grid: { locked: boolean; est_bpm: number; drift_ms: number; confidence: number; notes: string[] } | null;
   split: { method: string; leftover_pct: number; vocal_fit_pct?: number; warnings?: string[] } | null;
   tempo_map: [number, number][] | null;
   muted?: string[];
+  /** The lead lyrics this version was sung with, by section id (Studio "Generate vocals"). */
+  lyrics?: Record<string, string> | null;
   lanes: Record<string, string> | null;
   parent: string | null;
   edit: TakeEdit | null;

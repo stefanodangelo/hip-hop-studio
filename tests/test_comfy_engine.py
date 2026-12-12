@@ -80,7 +80,7 @@ def test_upload_and_free(comfy_engine, comfy_app, tmp_path):
 
 def test_preflight_lints_shipped_template(comfy_engine):
     report = comfy_engine.preflight()
-    assert report == {"generate.json": []}
+    assert report == {"generate.json": [], "repaint.json": []}
 
 
 def test_describe(comfy_engine):

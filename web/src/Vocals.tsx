@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { Field, Seg } from "./controls";
+import { Field, Head, Info, Seg } from "./controls";
+import { HELP } from "./help";
 import type { AnyLane, Arrangement as Arr, Brief, Meta, Section, SectionVocals, Take } from "./types";
 
 type Layer = "lead" | "adlibs" | "vocalisms";
@@ -66,9 +67,9 @@ export default function VocalPlan({ arrangement, brief, meta, takes, busy, onCha
   if (layers.length === 0) {
     return (
       <section className="panel">
-        <h3>Vocals</h3>
+        <Head title="Vocals" info={HELP.vocalPlan} />
         <p className="muted small">Turn on Lead, Ad-libs or Vocalisms in the Brief to plan vocals for each section.</p>
-        <h3>Levels</h3>
+        <Head title="Levels" info={HELP.levels} />
         <div className="levels">{levelRows}</div>
       </section>
     );
@@ -88,7 +89,7 @@ export default function VocalPlan({ arrangement, brief, meta, takes, busy, onCha
 
   return (
     <section className="panel vocals">
-      <h3>Vocals</h3>
+      <Head title="Vocals" info={HELP.vocalPlan} />
       {!v.available && <p className="check drift">{v.why}</p>}
       <p className="muted small">
         Switch layers on per section. The lead is made first over the beat, then the ad-libs over beat and lead, then the vocalisms.
@@ -114,10 +115,13 @@ export default function VocalPlan({ arrangement, brief, meta, takes, busy, onCha
               </summary>
               {layers.includes("lead") && (
                 <div className="vlayer">
-                  <label className="check-row">
-                    <input type="checkbox" aria-label={`Lead on, section ${i + 1}`} checked={s.vocals.lead.on} onChange={(e) => setVocals(i, "lead", { on: e.target.checked })} />{" "}
-                    Lead
-                  </label>
+                  <div className="head">
+                    <label className="check-row">
+                      <input type="checkbox" aria-label={`Lead on, section ${i + 1}`} checked={s.vocals.lead.on} onChange={(e) => setVocals(i, "lead", { on: e.target.checked })} />{" "}
+                      Lead
+                    </label>
+                    <Info about="the lead layer" text={HELP.lead} />
+                  </div>
                   {s.vocals.lead.on && (
                     <>
                       <textarea
@@ -145,10 +149,13 @@ export default function VocalPlan({ arrangement, brief, meta, takes, busy, onCha
               )}
               {layers.includes("adlibs") && (
                 <div className="vlayer">
-                  <label className="check-row">
-                    <input type="checkbox" aria-label={`Ad-libs on, section ${i + 1}`} checked={s.vocals.adlibs.on} onChange={(e) => setVocals(i, "adlibs", { on: e.target.checked })} />{" "}
-                    Ad-libs
-                  </label>
+                  <div className="head">
+                    <label className="check-row">
+                      <input type="checkbox" aria-label={`Ad-libs on, section ${i + 1}`} checked={s.vocals.adlibs.on} onChange={(e) => setVocals(i, "adlibs", { on: e.target.checked })} />{" "}
+                      Ad-libs
+                    </label>
+                    <Info about="the ad-libs layer" text={HELP.adlibs} />
+                  </div>
                   {s.vocals.adlibs.on && (
                     <>
                       <input
@@ -177,10 +184,13 @@ export default function VocalPlan({ arrangement, brief, meta, takes, busy, onCha
               )}
               {layers.includes("vocalisms") && (
                 <div className="vlayer">
-                  <label className="check-row">
-                    <input type="checkbox" aria-label={`Vocalisms on, section ${i + 1}`} checked={s.vocals.vocalisms.on} onChange={(e) => setVocals(i, "vocalisms", { on: e.target.checked })} />{" "}
-                    Vocalisms
-                  </label>
+                  <div className="head">
+                    <label className="check-row">
+                      <input type="checkbox" aria-label={`Vocalisms on, section ${i + 1}`} checked={s.vocals.vocalisms.on} onChange={(e) => setVocals(i, "vocalisms", { on: e.target.checked })} />{" "}
+                      Vocalisms
+                    </label>
+                    <Info about="the vocalisms layer" text={HELP.vocalisms} />
+                  </div>
                   {s.vocals.vocalisms.on && (
                     <>
                       <Seg value={s.vocals.vocalisms.kind} options={v.vocalism_kind} onChange={(kind) => setVocals(i, "vocalisms", { kind })} />
@@ -194,15 +204,15 @@ export default function VocalPlan({ arrangement, brief, meta, takes, busy, onCha
         })}
       </div>
 
-      <h3>Levels</h3>
+      <Head title="Levels" info={HELP.levels} />
       <div className="levels">{levelRows}</div>
 
-      <h3>Make vocals</h3>
+      <Head title="Make vocals" info={HELP.makeVocals} />
       {finished.length === 0 ? (
         <p className="muted small">Make a song take first, then add vocals to it here.</p>
       ) : (
         <>
-          <Field label="Over this take">
+          <Field label="Over this take" info={HELP.overTake}>
             <select aria-label="Take to add vocals to" value={chosen?.id ?? ""} onChange={(e) => setTakeId(e.target.value)}>
               {finished.map((t) => (
                 <option key={t.id} value={t.id}>
@@ -212,7 +222,7 @@ export default function VocalPlan({ arrangement, brief, meta, takes, busy, onCha
               ))}
             </select>
           </Field>
-          <Field label="Versions to make">
+          <Field label="Versions to make" info={HELP.versions}>
             <Seg value={count} options={[1, 2, 3].map((n) => ({ id: n, label: String(n) }))} onChange={setCount} />
           </Field>
           <button type="button" className="primary big" disabled={busy || !v.available || !anyOn || !chosen} onClick={() => chosen && onMake(chosen.id, count)}>

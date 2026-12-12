@@ -158,6 +158,7 @@ export type Take = {
   grid: { locked: boolean; est_bpm: number; drift_ms: number; confidence: number; notes: string[] } | null;
   split: { method: string; leftover_pct: number; vocal_fit_pct?: number; warnings?: string[] } | null;
   tempo_map: [number, number][] | null;
+  muted?: string[];
   lanes: Record<string, string> | null;
   parent: string | null;
   edit: TakeEdit | null;

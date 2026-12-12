@@ -29,6 +29,7 @@ from .arrangement import (
 )
 from .banned import filter_text
 from .config import Settings
+from .draft import FIT_WARN_PCT, _fit_length, _to_stereo, fit_vocal
 from .jobs import JobResult, JobSpec, JobType
 from .phrases import (
     ADLIB_DELIVERY,
@@ -49,6 +50,7 @@ from .regions import (
     bar_sample,
     measure_shift,
     rms,
+    shift_audio,
     splice,
     window_for,
 )
@@ -359,6 +361,123 @@ class VocalService:
         except Exception as exc:  # noqa: BLE001
             self.base._mark(song_id, take.id, status="failed", error=f"move failed: {exc}")
             raise ProjectError(f"move failed: {exc}") from None
+        return self.store.load(song_id)
+
+    def split_and_mute(self, song_id: str, take_id: str) -> Song:
+        """Take the singing out of the mix: a new version where the vocal lanes are muted, so the
+        mix and every export is the instrumental. A take that has Lead, Ad-libs or Vocalisms lanes
+        just mutes them. One with singing inside the Music or Sample lane gets that singing pulled
+        out by the engine first, into Lead and Ad-libs lanes."""
+        song = self.store.load(song_id)
+        parent = self.studio._base_take(song, take_id)
+        assert parent.bars and parent.lanes
+        have = [x for x in VOCAL_LANES if x in parent.lanes]
+        if have and all(x in parent.muted for x in have):
+            raise ProjectError("the vocals are already muted in this version")
+        if not have:
+            ok, why = ready(self.settings, self.base.backend)
+            if not ok:
+                raise ProjectError(why)
+        edit = {
+            "kind": "split_vocals", "preset": "split_vocals", "label": "Vocals split and muted",
+            "start_bar": 1, "end_bar": parent.bars, "lanes": have or ["lead", "adlibs"],
+            "prompt": "", "removed": [],
+        }  # fmt: skip
+        updated, [take] = self.studio._new_takes(song_id, parent, 1, edit, "processing")
+        notes: list[str] = []
+        try:
+            lanes, sr = self.studio._lane_audio(song_id, parent)
+            if not have:
+                lanes, report = self._pull_vocals(song_id, take, lanes, sr)
+                notes = report.pop("warnings", [])
+                analysis = {"edit": {}, "notes": notes, "vocal_split": report}
+                have = [x for x in VOCAL_LANES if x in lanes]
+            else:
+                analysis = {"edit": {}, "notes": []}
+            self.base._mark(song_id, take.id, muted=sorted({*parent.muted, *have}))
+            self.studio._save(song_id, take, lanes, sr, analysis)
+        except Exception as exc:  # noqa: BLE001
+            self.base._mark(song_id, take.id, status="failed", error=f"split failed: {exc}")
+            raise ProjectError(f"split failed: {exc}") from None
+        return self.store.load(song_id)
+
+    def _pull_vocals(
+        self, song_id: str, take: Take, lanes: dict[str, np.ndarray], sr: int
+    ) -> tuple[dict[str, np.ndarray], dict[str, Any]]:
+        harmonic = [x for x in ("music", "sample") if x in lanes]
+        if not harmonic:
+            raise ProjectError("this version has no Music or Sample lane to take vocals from")
+        src_mix = sum(lanes[x] for x in harmonic)
+        folder = self.store.audio_dir(song_id) / "_tmp"
+        folder.mkdir(parents=True, exist_ok=True)
+        src = folder / f"split-src-{take.id}.wav"
+        sf.write(str(src), np.clip(src_mix, -1.0, 1.0), sr, subtype="PCM_24")
+        stems: dict[str, np.ndarray] = {}
+        try:
+            for name, track in (
+                ("vocal", self.settings.acestep_lead_track),
+                ("backing", self.settings.acestep_backing_track),
+            ):
+                spec = JobSpec(
+                    JobType.EXTRACT, track=track, model="base", source_audio=src,
+                    duration_s=max(10.0, len(src_mix) / sr), seed=take.seed,
+                    label=f"extract/{track}",
+                )  # fmt: skip
+                out = Path(self._job(song_id, take, spec))
+                try:
+                    data, asr = sf.read(str(out), dtype="float32", always_2d=True)
+                finally:
+                    out.unlink(missing_ok=True)
+                stems[name] = _fit_length(_to_stereo(data, asr, sr), len(src_mix))
+        finally:
+            src.unlink(missing_ok=True)
+        fit = fit_vocal(src_mix, stems["vocal"], sr)
+        if fit["fit_pct"] < FIT_WARN_PCT:
+            raise ProjectError(
+                "no clear singing was found in the Music or Sample lane, so nothing was split"
+            )
+        lag, gain = int(round(fit["lag"])), fit["gain"]
+        voice = shift_audio(stems["vocal"], lag) * gain
+        back = shift_audio(stems["backing"], lag) * gain
+        lead = (voice - back).astype("float32")
+        # take the voice out of the lanes it came from, in proportion to how loud each was
+        weights = {x: float(np.sum(lanes[x] ** 2)) + 1e-12 for x in harmonic}
+        total = sum(weights.values())
+        out_lanes = dict(lanes)
+        for x in harmonic:
+            out_lanes[x] = (lanes[x] - voice * (weights[x] / total)).astype("float32")
+        out_lanes["lead"] = lead
+        out_lanes["adlibs"] = back.astype("float32")
+        leftover = 100.0 * float(
+            np.sqrt(np.mean((src_mix - (sum(out_lanes[x] for x in harmonic) + voice)) ** 2))
+            / (np.sqrt(np.mean(src_mix**2)) + 1e-12)
+        )
+        return out_lanes, {
+            "vocal_fit_pct": round(fit["fit_pct"], 1),
+            "leftover_pct": round(leftover, 3),
+            "warnings": [],
+        }
+
+    def unmute(self, song_id: str, take_id: str) -> Song:
+        """A new version with the vocal lanes playing again."""
+        song = self.store.load(song_id)
+        parent = self.studio._base_take(song, take_id)
+        assert parent.bars
+        if not parent.muted:
+            raise ProjectError("nothing is muted in this version")
+        edit = {
+            "kind": "unmute", "preset": "unmute_vocals", "label": "Vocals back on",
+            "start_bar": 1, "end_bar": parent.bars, "lanes": list(parent.muted),
+            "prompt": "", "removed": [],
+        }  # fmt: skip
+        updated, [take] = self.studio._new_takes(song_id, parent, 1, edit, "processing")
+        try:
+            lanes, sr = self.studio._lane_audio(song_id, parent)
+            self.base._mark(song_id, take.id, muted=[])
+            self.studio._save(song_id, take, lanes, sr, {"edit": {}, "notes": []})
+        except Exception as exc:  # noqa: BLE001
+            self.base._mark(song_id, take.id, status="failed", error=f"unmute failed: {exc}")
+            raise ProjectError(f"unmute failed: {exc}") from None
         return self.store.load(song_id)
 
     def place_lead(

@@ -185,6 +185,7 @@ class SongRenderer:
             self._load_assets(song, sr),
             levels=song.arrangement.levels,
             tempo=take.tempo,
+            muted=set(take.muted),
         )
         return rendered, sr
 
@@ -205,6 +206,7 @@ class SongRenderer:
             [*paths.values(), *asset_files],
             song.arrangement.levels,
             take.tempo_map,
+            take.muted,
         )
         out_dir = self.store.renders_dir(song.id)
         out = out_dir / f"{take.id}-{key}.flac"

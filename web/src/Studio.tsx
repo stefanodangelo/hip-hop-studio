@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "./api";
 import { makeEvent } from "./Arrangement";
-import { Field, Seg } from "./controls";
+import { Field, Head, Seg } from "./controls";
+import { HELP } from "./help";
 import { barStartS } from "./tempo";
 import type { AnyLane, ArrEvent, Arrangement as Arr, Asset, Meta, SwitchBody, Take, VocalLane } from "./types";
 
@@ -41,8 +42,11 @@ export function resolveRegion(
   return r;
 }
 
+const VOCALS: VocalLane[] = ["lead", "adlibs", "vocalisms"];
+const vocalsMuted = (t: Take) => (t.muted ?? []).some((x) => VOCALS.includes(x as VocalLane));
 const label = (t: Take) =>
-  t.edit ? `Take ${t.number} · ${t.edit.label}, bars ${t.edit.start_bar}–${t.edit.end_bar}` : `Take ${t.number} · original`;
+  (t.edit ? `Take ${t.number} · ${t.edit.label}, bars ${t.edit.start_bar}–${t.edit.end_bar}` : `Take ${t.number} · original`) +
+  (vocalsMuted(t) ? " · vocals muted" : "");
 
 type PlayerProps = {
   songId: string;
@@ -284,7 +288,7 @@ export default function Studio(p: Props) {
       } else if (preset.job === "event") {
         const e: ArrEvent = { ...makeEvent("only_808", start, null), length_bars: end - start + 1 };
         p.onArrangement({ ...arrangement, events: [...arrangement.events, e] });
-        setNote("Added an 808-only event. Edit or remove it on the Arrangement tab.");
+        setNote("Added an 808-only event. Edit or remove it in the Arrange step.");
       } else {
         const s = await api.edit(p.songId, base.id, {
           preset: preset.id,
@@ -305,7 +309,7 @@ export default function Studio(p: Props) {
   if (songTakes.length === 0 || !base) {
     return (
       <p className="muted">
-        The Studio edits a finished song take. Make one on the Arrangement tab first.
+        The Studio edits a finished song take. Make one in the Arrange step first.
       </p>
     );
   }
@@ -360,6 +364,29 @@ export default function Studio(p: Props) {
     }
   };
   const hasVocalLanes = (["lead", "adlibs", "vocalisms"] as VocalLane[]).some((l) => base.lanes?.[l]);
+  const muted = vocalsMuted(base);
+  const doSplit = async () => {
+    setNote(null);
+    try {
+      const s = await api.splitVocals(p.songId, base.id);
+      p.onSong(s.takes);
+      setCompareId(null);
+      setNote("Making a version with the vocals muted. It plays and exports as the instrumental.");
+    } catch (e) {
+      p.onError(e);
+    }
+  };
+  const doUnmute = async () => {
+    setNote(null);
+    try {
+      const s = await api.unmuteVocals(p.songId, base.id);
+      p.onSong(s.takes);
+      setCompareId(null);
+      setNote("Made a version with the vocals playing again.");
+    } catch (e) {
+      p.onError(e);
+    }
+  };
   const switches = base.tempo_map && base.tempo_map.length > 1 ? base.tempo_map.slice(1).map(([bar]) => bar) : [];
   const parent = base.parent ? byId.get(base.parent) : undefined;
   const inSel = (bar: number) => bar >= shown.start && bar <= shown.end;
@@ -368,7 +395,7 @@ export default function Studio(p: Props) {
     <div className="studio">
       <section className="panel">
         <div className="row-head">
-          <h3>Version to edit</h3>
+          <Head title="Version to edit" info={HELP.versionToEdit} />
           <select aria-label="Version to edit" value={base.id} onChange={(e) => setBaseId(e.target.value)}>
             {songTakes.map((t) => (
               <option key={t.id} value={t.id}>
@@ -396,7 +423,7 @@ export default function Studio(p: Props) {
 
       <section className="panel">
         <div className="row-head">
-          <h3>Select bars</h3>
+          <Head title="Select bars" info={HELP.selectBars} />
           <Seg
             value={snap}
             options={[
@@ -457,10 +484,10 @@ export default function Studio(p: Props) {
           </div>
         </div>
         <div className="row">
-          <Field label="From bar">
+          <Field label="From bar" info={HELP.fromBar}>
             <input type="number" aria-label="From bar" min={1} max={total} value={start} onChange={(e) => { setStart(Math.max(1, Math.min(total, Number(e.target.value) || 1))); setAnchor(null); }} />
           </Field>
-          <Field label="To bar">
+          <Field label="To bar" info={HELP.toBar}>
             <input type="number" aria-label="To bar" min={start} max={total} value={end} onChange={(e) => { setEnd(Math.max(start, Math.min(total, Number(e.target.value) || start))); setAnchor(null); }} />
           </Field>
         </div>
@@ -468,7 +495,10 @@ export default function Studio(p: Props) {
       </section>
 
       <section className="panel">
-        <h3>What to change</h3>
+        <Head
+          title="What to change"
+          info={[HELP.change, ...studio.presets.map((x) => `${x.label}. ${x.help}`)].join("\n")}
+        />
         <div className="chips" role="group" aria-label="Presets">
           {studio.presets.map((x) => (
             <button
@@ -489,12 +519,12 @@ export default function Studio(p: Props) {
           {typeof region === "string" ? region : `Will change ${regionText}${preset.job === "repaint" ? ` · the engine also hears ${studio.context_bars} bar of context on each side` : ""}.`}
         </p>
         {preset.job === "clear" && (
-          <Field label="Clear" hint="which layer">
+          <Field label="Clear" info={HELP.clearLayer} hint="which layer">
             <Seg value={lanes[0]} options={meta.vocals.layers} onChange={(id) => setLanes([id as AnyLane])} />
           </Field>
         )}
         {preset.job !== "event" && preset.job !== "vocal" && preset.job !== "clear" && preset.job !== "instrument" && (
-          <Field label="Change" hint="what to change in the selection">
+          <Field label="Change" info={HELP.lanes} hint="what to change in the selection">
             <div className="chips">
               {meta.arrangement.lanes.map((l) => (
                 <button key={l.id} type="button" aria-pressed={lanes.includes(l.id)} className={lanes.includes(l.id) ? "on" : ""} onClick={() => toggleLane(l.id)}>
@@ -506,7 +536,7 @@ export default function Studio(p: Props) {
         )}
         {preset.job === "repaint" && (
           <>
-            <Field label={preset.id === "free_text" ? "Describe the change" : "Add to the request"} hint={preset.id === "free_text" ? "required" : "optional"}>
+            <Field label={preset.id === "free_text" ? "Describe the change" : "Add to the request"} hint={preset.id === "free_text" ? "required" : "optional"} info={HELP.describe}>
               <textarea
                 rows={2}
                 aria-label="Describe the change"
@@ -515,7 +545,7 @@ export default function Studio(p: Props) {
                 onChange={(e) => setPrompt(e.target.value)}
               />
             </Field>
-            <Field label="Versions to make">
+            <Field label="Versions to make" info={HELP.versions}>
               <Seg value={count} options={[1, 2, 3, 4].map((n) => ({ id: n, label: String(n) }))} onChange={setCount} />
             </Field>
           </>
@@ -525,14 +555,14 @@ export default function Studio(p: Props) {
             <p className="muted small">
               Every section the selection touches is made again for this layer, over the beat{preset.layer !== "lead" ? " and the lead" : ""}, in the song's one voice.
             </p>
-            <Field label="Versions to make">
+            <Field label="Versions to make" info={HELP.versions}>
               <Seg value={count} options={[1, 2, 3, 4].map((n) => ({ id: n, label: String(n) }))} onChange={setCount} />
             </Field>
           </>
         )}
         {preset.job === "instrument" && (
           <>
-            <Field label="Instrument" hint="it goes on a lane of its own">
+            <Field label="Instrument" info={HELP.instrument} hint="it goes on a lane of its own">
               <select aria-label="Instrument to add" value={instrument} onChange={(e) => setInstrument(e.target.value)}>
                 {meta.instrument_groups.map((g) => (
                   <optgroup key={g} label={g}>
@@ -548,13 +578,13 @@ export default function Studio(p: Props) {
               </select>
             </Field>
             <p className="muted small">It plays over the beat{base.lanes?.sample ? " and the sample" : ""} in the selected bars only.</p>
-            <Field label="Versions to make">
+            <Field label="Versions to make" info={HELP.versions}>
               <Seg value={count} options={[1, 2, 3, 4].map((n) => ({ id: n, label: String(n) }))} onChange={setCount} />
             </Field>
           </>
         )}
         {preset.job === "copy" && (
-          <Field label="Copy from bar" hint={`${end - start + 1} bars, from where?`}>
+          <Field label="Copy from bar" info={HELP.copyFrom} hint={`${end - start + 1} bars, from where?`}>
             <input type="number" aria-label="Copy from bar" min={1} max={total} value={copyFrom} onChange={(e) => setCopyFrom(Math.max(1, Number(e.target.value) || 1))} />
           </Field>
         )}
@@ -564,8 +594,38 @@ export default function Studio(p: Props) {
         {note && <p className="check ok">{note}</p>}
       </section>
 
+      <section className="panel" aria-label="Vocals and instrumental">
+        <Head title="Vocals and instrumental" info={HELP.splitVocals} />
+        {muted ? (
+          <>
+            <p className="check ok">
+              The vocals are muted in this version: its mix, stems and exports are the instrumental.
+            </p>
+            <div className="actions">
+              <a className="btn" href={api.exportUrl(p.songId, base.id, "wav")} download>
+                Export instrumental (WAV)
+              </a>
+              <button type="button" disabled={p.busy} onClick={() => void doUnmute()}>
+                Unmute vocals
+              </button>
+            </div>
+          </>
+        ) : (
+          <>
+            <p className="muted small">
+              {hasVocalLanes
+                ? "Mutes the Lead, Ad-libs and Vocalisms lanes. It makes a new version, so this one stays as it is."
+                : "Looks for singing inside the Music or Sample lane, moves it to Lead and Ad-libs lanes and mutes them. It makes a new version and needs the engine."}
+            </p>
+            <button type="button" disabled={p.busy} onClick={() => void doSplit()}>
+              Split vocals and mute
+            </button>
+          </>
+        )}
+      </section>
+
       <section className="panel">
-        <h3>Your own lead</h3>
+        <Head title="Your own lead" info={HELP.ownLead} />
         <p className="muted small">
           Upload a lead you recorded and place it on the bar grid. Then add ad-libs and vocalisms around it with the presets above.
         </p>
@@ -595,10 +655,10 @@ export default function Studio(p: Props) {
           />
         </div>
         <div className="row">
-          <Field label="Starts on bar">
+          <Field label="Starts on bar" info={HELP.leadBar}>
             <input type="number" aria-label="Lead starts on bar" min={1} max={total} value={leadBar} onChange={(e) => setLeadBar(Math.max(1, Math.min(total, Number(e.target.value) || 1)))} />
           </Field>
-          <Field label="Level" hint={`${leadDb} dB`}>
+          <Field label="Level" info={HELP.leadLevel} hint={`${leadDb} dB`}>
             <input type="range" aria-label="Lead level" min={-24} max={12} value={leadDb} onChange={(e) => setLeadDb(Number(e.target.value))} />
           </Field>
         </div>
@@ -608,17 +668,17 @@ export default function Studio(p: Props) {
       </section>
 
       <section className="panel">
-        <h3>Beat switch</h3>
+        <Head title="Beat switch" info={HELP.beatSwitch} />
         <p className="muted small">
           A new beat from one bar on: another subgenre, key or tempo. It is a second generation joined on the bar line, so
           the bars before it stay exactly as they are. Vocals, sample and instruments after the switch are made again.
           {switches.length > 0 && ` This version already switches at bar ${switches.join(", ")}.`}
         </p>
         <div className="row">
-          <Field label="From bar">
+          <Field label="From bar" info={HELP.switchBar}>
             <input type="number" aria-label="Switch from bar" min={2} max={total} value={sw.bar} onChange={(e) => setSw({ ...sw, bar: Math.max(2, Math.min(total, Number(e.target.value) || 2)) })} />
           </Field>
-          <Field label="Subgenre">
+          <Field label="Subgenre" info={HELP.switchSubgenre}>
             <select aria-label="Switch subgenre" value={sw.subgenre} onChange={(e) => {
               const id = e.target.value;
               const preset = id ? meta.presets[id] : null;
@@ -630,12 +690,12 @@ export default function Studio(p: Props) {
               ))}
             </select>
           </Field>
-          <Field label="BPM" hint="blank: unchanged">
+          <Field label="BPM" info={HELP.switchBpm} hint="blank: unchanged">
             <input type="number" aria-label="Switch BPM" min={60} max={200} value={sw.bpm} onChange={(e) => setSw({ ...sw, bpm: e.target.value })} />
           </Field>
         </div>
         <div className="row">
-          <Field label="Key">
+          <Field label="Key" info={HELP.switchKey}>
             <select aria-label="Switch key" value={sw.key_root} onChange={(e) => setSw({ ...sw, key_root: e.target.value })}>
               <option value="">Same</option>
               {meta.key_roots.map((r) => (
@@ -643,7 +703,7 @@ export default function Studio(p: Props) {
               ))}
             </select>
           </Field>
-          <Field label="Mood">
+          <Field label="Mood" info={HELP.switchMood}>
             <select aria-label="Switch mood" value={sw.key_colour} onChange={(e) => setSw({ ...sw, key_colour: e.target.value })}>
               <option value="">Same</option>
               {meta.options.key_colour.map((k) => (
@@ -652,7 +712,7 @@ export default function Studio(p: Props) {
             </select>
           </Field>
         </div>
-        <Field label="Extra words for the new beat" hint="optional">
+        <Field label="Extra words for the new beat" info={HELP.switchNotes} hint="optional">
           <input type="text" aria-label="Switch notes" maxLength={300} value={sw.notes} onChange={(e) => setSw({ ...sw, notes: e.target.value })} />
         </Field>
         <button type="button" disabled={p.busy || (!sw.subgenre && !sw.bpm && !sw.key_root && !sw.key_colour)} onClick={() => void doSwitch()}>
@@ -662,19 +722,19 @@ export default function Studio(p: Props) {
 
       {hasVocalLanes && (
         <section className="panel">
-          <h3>Move vocals between lanes</h3>
+          <Head title="Move vocals between lanes" info={HELP.moveVocals} />
           <p className="muted small">
             Moves what is in the selected bars ({regionText}) from one vocal lane to another, no AI. Use it to put backing from a draft on Vocalisms.
           </p>
           <div className="row">
-            <Field label="From">
+            <Field label="From" info={HELP.moveFrom}>
               <select aria-label="Move from lane" value={moveFrom} onChange={(e) => setMoveFrom(e.target.value as VocalLane)}>
                 {(["lead", "adlibs", "vocalisms"] as VocalLane[]).filter((l) => base.lanes?.[l]).map((l) => (
                   <option key={l} value={l}>{laneName(l, meta)}</option>
                 ))}
               </select>
             </Field>
-            <Field label="To">
+            <Field label="To" info={HELP.moveTo}>
               <select aria-label="Move to lane" value={moveTo} onChange={(e) => setMoveTo(e.target.value as VocalLane)}>
                 {(["lead", "adlibs", "vocalisms"] as VocalLane[]).map((l) => (
                   <option key={l} value={l}>{laneName(l, meta)}</option>
@@ -689,7 +749,7 @@ export default function Studio(p: Props) {
       )}
 
       <section className="panel">
-        <h3>Versions of {label(base)}</h3>
+        <Head title={`Versions of ${label(base)}`} about="these versions" info={HELP.versionsOf} />
         {candidates.length === 0 && <p className="muted">Nothing yet. Pick a preset and press the button.</p>}
         {compare && (
           <AbPlayer songId={p.songId} version={p.version} a={base} b={compare} fromS={fromS} toS={toS} />

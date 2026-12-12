@@ -84,6 +84,8 @@ export const api = {
     takeId: string,
     body: { from_lane: string; to_lane: string; start_bar: number; end_bar: number },
   ) => call<Song>(`/projects/${id}/takes/${takeId}/vocals/move`, json("POST", body)),
+  splitVocals: (id: string, takeId: string) => call<Song>(`/projects/${id}/takes/${takeId}/vocals/split`, json("POST", {})),
+  unmuteVocals: (id: string, takeId: string) => call<Song>(`/projects/${id}/takes/${takeId}/vocals/unmute`, json("POST", {})),
   beatSwitch: (id: string, takeId: string, body: SwitchBody) =>
     call<Song>(`/projects/${id}/takes/${takeId}/beat-switch`, json("POST", body)),
   ownLead: (

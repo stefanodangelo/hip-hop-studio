@@ -3,6 +3,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "./api";
 import ArrangementEditor from "./Arrangement";
 import BriefForm from "./BriefForm";
+import { Head, Info } from "./controls";
+import { HELP } from "./help";
 import Studio from "./Studio";
 import SampleTab from "./SampleTab";
 import Stepper, { type StepState } from "./Stepper";
@@ -327,6 +329,7 @@ export default function App() {
       <span className={`chip ${engine.ready ? "ok" : ""}`} title="The engine starts when you make a beat">
         {engine.ready ? "● Engine running" : "○ Engine starts on demand"}
       </span>
+      <Info about="the engine" text={HELP.engine} />
       {engine.started_by_app && (
         <button type="button" className="link" onClick={() => api.engineStop().then((e) => setMeta({ ...meta, engine: e }))}>
           Free GPU
@@ -340,6 +343,10 @@ export default function App() {
       <button type="button" className="primary wide" onClick={openNew}>
         + New beat
       </button>
+      <div className="head">
+        <span className="muted small">Your beats</span>
+        <Info about="the song list" text={HELP.songs} />
+      </div>
       <ul>
         {projects.map((p) => (
           <li key={p.id}>
@@ -372,7 +379,10 @@ export default function App() {
         }}
       >
         <div className="pane-head">
-          <h2>{pane === "pick" ? "New beat" : `Brief: ${song?.title ?? ""}`}</h2>
+          <div className="head">
+            <h2>{pane === "pick" ? "New beat" : `Brief: ${song?.title ?? ""}`}</h2>
+            <Info about="this pane" text={HELP.pane} />
+          </div>
           <button type="button" className="link" onClick={closePane} aria-label="Close">
             ✕
           </button>
@@ -410,6 +420,7 @@ export default function App() {
               {preview && (
                 <details className="preview">
                   <summary>What the AI will hear</summary>
+                  <p className="caption">{HELP.preview}</p>
                   <p className="caption">{preview.caption}</p>
                   {preview.removed.length > 0 && <p className="check drift">Removed from your notes: {preview.removed.join(", ")}</p>}
                 </details>
@@ -481,7 +492,7 @@ export default function App() {
 
             <section className="step" id="step-takes" aria-label="Takes">
               <div className="step-head">
-                <h3>Takes</h3>
+                <Head title="Takes" info={HELP.takeList} />
                 <span className="spacer" />
                 <button type="button" onClick={() => setPane("brief")}>
                   Edit brief
@@ -511,7 +522,7 @@ export default function App() {
 
             <section className="step" id="step-arrange" aria-label="Arrange">
               <div className="step-head">
-                <h3>Arrange</h3>
+                <Head title="Arrange" info={HELP.arrange} />
               </div>
               {!arr ? (
                 <p className="locked muted">Loading the arrangement…</p>
@@ -545,7 +556,7 @@ export default function App() {
                     onMake={(id, n) => void makeVocals(id, n)}
                   />
                   <div className="takes-head" id="song-takes">
-                    <h3>Song takes</h3>
+                    <Head title="Song takes" info={HELP.songTakeList} />
                   </div>
                   {songTakes.length === 0 && <p className="muted">No song takes yet. Set the sections, then press “Make song”.</p>}
                   {songTakes.map((t) => (
@@ -567,7 +578,7 @@ export default function App() {
 
             <section className="step" id="step-edit" aria-label="Edit">
               <div className="step-head">
-                <h3>Edit</h3>
+                <Head title="Edit" info={HELP.edit} />
               </div>
               {!hasSong || !arr || !meta.features.studio ? (
                 <p className="locked muted">Edit unlocks when a song take is ready. Change bars, split the vocals, switch the beat.</p>

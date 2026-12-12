@@ -1,4 +1,6 @@
 import { api } from "./api";
+import { Info } from "./controls";
+import { HELP } from "./help";
 import type { Meta, Take } from "./types";
 
 type Props = {
@@ -27,6 +29,7 @@ export default function TakeCard({ songId, take, version, stale, onTime, formats
       <header>
         <strong>{song ? "Song take" : "Take"} {take.number}</strong>
         <span className="muted">seed {take.seed}</span>
+        <Info about="this take" text={HELP.take} />
         {take.status === "queued" && <span className="badge">Waiting</span>}
         {take.status === "running" && <span className="badge running">Making it…</span>}
         {take.edit && (

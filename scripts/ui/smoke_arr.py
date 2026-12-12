@@ -37,7 +37,7 @@ with sync_playwright() as p:
     # filter intro
     pg.get_by_role("button", name="Music, bar 1", exact=True).click()
     pg.get_by_role("button", name="Filter", exact=True).click()
-    pg.get_by_label("Length in bars").fill("2")
+    pg.get_by_label("Length in bars", exact=True).fill("2")
     # tag with upload
     pg.get_by_role("button", name="Music, bar 5", exact=True).click()
     pg.get_by_role("button", name="Producer tag", exact=True).click()

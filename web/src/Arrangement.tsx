@@ -1,5 +1,6 @@
 import { useRef, useState } from "react";
-import { Field, Seg } from "./controls";
+import { Field, Head, Info, Seg } from "./controls";
+import { HELP } from "./help";
 import type { ArrEvent, Arrangement as Arr, Asset, EventType, Lane, Meta, Section, SectionVocals } from "./types";
 
 const BAR_W = 30;
@@ -160,7 +161,7 @@ export default function ArrangementEditor({
     <div className="arr">
       <section className="panel">
         <div className="row-head">
-          <h3>Sections</h3>
+          <Head title="Sections" info={HELP.sections} />
           <select
             aria-label="Start from a layout"
             value=""
@@ -239,7 +240,10 @@ export default function ArrangementEditor({
       </section>
 
       <section className="panel">
-        <h3>Events</h3>
+        <Head
+          title="Events"
+          info={[HELP.events, ...info.events.map((e) => `${e.label}. ${e.help}`)].join("\n")}
+        />
         {total === 0 ? (
           <p className="muted">Add a section first.</p>
         ) : (
@@ -352,14 +356,16 @@ export default function ArrangementEditor({
         {sel && (
           <div className="evpanel" role="group" aria-label="Edit event">
             <div className="row-head">
-              <strong>{summary(sel, meta)}</strong>
+              <div className="head">
+                <strong>{summary(sel, meta)}</strong>
+                <Info about="this event" text={info.events.find((i) => i.id === sel.type)?.help ?? HELP.events} />
+              </div>
               <button type="button" className="link danger" onClick={() => removeEvent(sel.id)}>
                 Delete event
               </button>
             </div>
-            <p className="muted small">{info.events.find((i) => i.id === sel.type)?.help}</p>
             <div className="row">
-              <Field label={sel.type === "riser" ? "Ends on bar" : "Bar"}>
+              <Field label={sel.type === "riser" ? "Ends on bar" : "Bar"} info={HELP.eventBar}>
                 <input
                   type="number"
                   aria-label="Event bar"
@@ -370,7 +376,7 @@ export default function ArrangementEditor({
                 />
               </Field>
               {sel.type === "beat_stop" && (
-                <Field label="Starts on beat">
+                <Field label="Starts on beat" info={HELP.stopBeat}>
                   <Seg
                     value={sel.beat}
                     options={[1, 2, 3, 4].map((b) => ({ id: b, label: String(b) }))}
@@ -381,14 +387,14 @@ export default function ArrangementEditor({
             </div>
             {sel.type === "beat_stop" && (
               <>
-                <Field label="Length">
+                <Field label="Length" info={HELP.stopLength}>
                   <Seg
                     value={sel.length_beats ?? 4}
                     options={info.stop_lengths.map((n) => ({ id: n, label: LENGTH_LABEL[n] ?? `${n} beats` }))}
                     onChange={(length_beats) => setEvent(sel.id, { length_beats })}
                   />
                 </Field>
-                <Field label="Mutes">
+                <Field label="Mutes" info={HELP.stopMutes}>
                   <div className="chips">
                     {info.lanes.map((l) => (
                       <button
@@ -421,7 +427,7 @@ export default function ArrangementEditor({
               </label>
             )}
             {(sel.type === "only_808" || sel.type === "filter" || sel.type === "riser") && (
-              <Field label="Length in bars">
+              <Field label="Length in bars" info={HELP.eventBars}>
                 <input
                   type="number"
                   aria-label="Length in bars"
@@ -434,7 +440,7 @@ export default function ArrangementEditor({
             )}
             {sel.type === "filter" && (
               <div className="row">
-                <Field label="Direction">
+                <Field label="Direction" info={HELP.filterDirection}>
                   <Seg
                     value={sel.direction ?? "in"}
                     options={[
@@ -444,7 +450,7 @@ export default function ArrangementEditor({
                     onChange={(direction) => setEvent(sel.id, { direction })}
                   />
                 </Field>
-                <Field label="Closed at" hint="Hz">
+                <Field label="Closed at" info={HELP.filterCutoff} hint="Hz">
                   <input
                     type="number"
                     aria-label="Closed cutoff in Hz"
@@ -458,7 +464,7 @@ export default function ArrangementEditor({
               </div>
             )}
             {sel.type === "riser" && (
-              <Field label="Sound">
+              <Field label="Sound" info={HELP.riserSound}>
                 <Seg
                   value={sel.riser_kind}
                   options={[
@@ -471,7 +477,7 @@ export default function ArrangementEditor({
             )}
             {sel.type === "producer_tag" && (
               <>
-                <Field label="Tag file" hint="up to 30 s">
+                <Field label="Tag file" info={HELP.tagFile} hint="up to 30 s">
                   <div className="row">
                     <select
                       aria-label="Tag file"
@@ -502,7 +508,7 @@ export default function ArrangementEditor({
                     />
                   </div>
                 </Field>
-                <Field label="Level" hint={`${sel.gain_db} dB`}>
+                <Field label="Level" info={HELP.tagLevel} hint={`${sel.gain_db} dB`}>
                   <input
                     type="range"
                     min={-30}

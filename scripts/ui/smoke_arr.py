@@ -14,8 +14,9 @@ with sync_playwright() as p:
     pg.goto("http://127.0.0.1:8123/")
     pg.get_by_text("Make a beat from a brief").wait_for()
     pg.get_by_role("button", name="+ New beat").first.click()
-    pg.get_by_role("button", name="Trap", exact=True).click()
-    pg.get_by_role("tab", name="Arrangement").click()
+    pg.get_by_role("dialog").get_by_role("button", name="Trap", exact=True).click()
+    pg.get_by_role("dialog").get_by_role("button", name="Close").click()
+    pg.get_by_role("button", name="Arrange", exact=True).click()
     # default 64 bar layout
     assert "64 bars" in pg.locator(".panel").first.inner_text()
     pg.select_option("select[aria-label='Start from a layout']", "loop_16")
@@ -51,7 +52,7 @@ with sync_playwright() as p:
 
     # reload keeps everything
     pg.reload()
-    pg.get_by_role("tab", name="Arrangement").click()
+    pg.get_by_role("button", name="Arrange", exact=True).click()
     pg.get_by_role("button", name="Filter in · 2 bars at bar 1").first.wait_for()
     n = pg.locator(".g-event").count()
     assert n == 5, n  # stop in two lanes, riser, filter, tag

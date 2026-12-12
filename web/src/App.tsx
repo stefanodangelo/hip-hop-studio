@@ -5,6 +5,7 @@ import ArrangementEditor from "./Arrangement";
 import BriefForm from "./BriefForm";
 import Studio from "./Studio";
 import SampleTab from "./SampleTab";
+import Stepper, { type StepState } from "./Stepper";
 import VocalPlan from "./Vocals";
 import TakeCard from "./TakeCard";
 import type { Arrangement, Asset, Brief, Meta, Preview, ProjectSummary, Song, Take } from "./types";
@@ -31,9 +32,8 @@ export default function App() {
   const [save, setSave] = useState<SaveState>("saved");
   const [error, setError] = useState<string | null>(null);
   const [hideDiscarded, setHideDiscarded] = useState(true);
-  const [creating, setCreating] = useState(false);
+  const [pane, setPane] = useState<null | "pick" | "brief">(null);
   const [menuOpen, setMenuOpen] = useState(false);
-  const [tab, setTab] = useState<"brief" | "sample" | "arrange" | "studio">("brief");
   const [arr, setArr] = useState<Arrangement | null>(null);
   const [assets, setAssets] = useState<Asset[]>([]);
   const [savedVersion, setSavedVersion] = useState("0");
@@ -197,7 +197,8 @@ export default function App() {
       await flush();
       const s = await api.generate(song.id, brief.takes);
       setTakes(s.takes);
-      document.getElementById("takes")?.scrollIntoView({ behavior: "smooth", block: "start" });
+      setPane(null);
+      window.setTimeout(() => document.getElementById("step-takes")?.scrollIntoView({ behavior: "smooth", block: "start" }), 50);
     } catch (e) {
       fail(e);
     }
@@ -222,7 +223,7 @@ export default function App() {
       const s = await api.create(`${label} beat`, subgenre);
       await refreshList();
       await open(s.id);
-      setCreating(false);
+      setPane("brief");
     } catch (e) {
       fail(e);
     }
@@ -283,92 +284,175 @@ export default function App() {
   }
 
   const engine = meta.engine;
+  const sampleMode = !!brief && brief.sample.mode !== "none";
+  const hasSketch = takes.some((t) => t.kind !== "song" && t.status === "ok");
+  const hasSong = takes.some((t) => t.kind === "song" && t.status === "ok");
+  const takesDone = hasSketch || hasSong || sampleMode;
+  const states: StepState[] = [
+    "done",
+    takesDone ? "done" : "next",
+    hasSong ? "done" : "next",
+    hasSong ? "next" : "locked",
+    hasSong ? "next" : "locked",
+  ];
+  const firstNext = states.indexOf("next");
+  if (firstNext >= 0) states[firstNext] = "now";
+  const go = (id: string) => document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" });
 
-  const titleBar = song && (
+  const closePane = () => setPane(null);
+  const openNew = () => {
+    setMenuOpen(false);
+    void Promise.all([flush(), flushArr()]).then(() => setPane("pick"), () => undefined);
+  };
+
+  const header = (
+    <header className="top">
+      <button type="button" className="menu" onClick={() => setMenuOpen(!menuOpen)} aria-label="Songs">
+        ☰
+      </button>
+      <h1>HipHop Studio</h1>
+      {song && (
+        <div className="title">
+          <h2>{song.title}</h2>
+          <button type="button" className="link" onClick={rename}>
+            Rename
+          </button>
+          <button type="button" className="link danger" onClick={remove}>
+            Delete
+          </button>
+          <span className={`save ${save}`}>{save === "saved" ? "Saved" : save === "saving" ? "Saving…" : "Not saved"}</span>
+        </div>
+      )}
+      <span className="spacer" />
+      <span className={`chip ${engine.ready ? "ok" : ""}`} title="The engine starts when you make a beat">
+        {engine.ready ? "● Engine running" : "○ Engine starts on demand"}
+      </span>
+      {engine.started_by_app && (
+        <button type="button" className="link" onClick={() => api.engineStop().then((e) => setMeta({ ...meta, engine: e }))}>
+          Free GPU
+        </button>
+      )}
+    </header>
+  );
+
+  const sidebar = (
+    <aside className={`side ${menuOpen ? "open" : ""}`}>
+      <button type="button" className="primary wide" onClick={openNew}>
+        + New beat
+      </button>
+      <ul>
+        {projects.map((p) => (
+          <li key={p.id}>
+            <button
+              type="button"
+              className={song?.id === p.id ? "on" : ""}
+              onClick={() => void Promise.all([flush(), flushArr()]).then(() => open(p.id), () => undefined)}
+            >
+              <span>{p.title}</span>
+              <span className="muted small">
+                {p.takes_ok} takes{p.kept ? ` · ${p.kept} kept` : ""}
+              </span>
+            </button>
+          </li>
+        ))}
+      </ul>
+      {projects.length === 0 && <p className="muted">No songs yet. Start with “New beat”.</p>}
+    </aside>
+  );
+
+  const newBeatPane = pane && (
     <>
-      <div className="title">
-        <h2>{song.title}</h2>
-        <button type="button" className="link" onClick={rename}>
-          Rename
-        </button>
-        <button type="button" className="link danger" onClick={remove}>
-          Delete
-        </button>
-        <span className={`save ${save}`}>
-          {save === "saved" ? "Saved" : save === "saving" ? "Saving…" : "Not saved"}
-        </span>
-      </div>
-      <div className="tabs" role="tablist">
-        <button type="button" role="tab" aria-selected={tab === "brief"} className={tab === "brief" ? "on" : ""} onClick={() => setTab("brief")}>
-          Brief &amp; takes
-        </button>
-        {meta.features.sample && (
-          <button type="button" role="tab" aria-selected={tab === "sample"} className={tab === "sample" ? "on" : ""} onClick={() => setTab("sample")}>
-            Sample
+      <div className="scrim" onClick={closePane} aria-hidden />
+      <aside
+        className="pane"
+        role="dialog"
+        aria-label="New beat"
+        onKeyDown={(e) => {
+          if (e.key === "Escape") closePane();
+        }}
+      >
+        <div className="pane-head">
+          <h2>{pane === "pick" ? "New beat" : `Brief: ${song?.title ?? ""}`}</h2>
+          <button type="button" className="link" onClick={closePane} aria-label="Close">
+            ✕
           </button>
+        </div>
+        <div className="pane-body">
+          {pane === "pick" || !song || !brief ? (
+            <>
+              <p className="muted">Pick a subgenre to start. Everything else has a sensible default and can be changed next.</p>
+              <div className="chips newpick">
+                {meta.subgenres.map((g) => (
+                  <button key={g.id} type="button" onClick={() => void createSong(g.id)}>
+                    {g.label}
+                  </button>
+                ))}
+              </div>
+            </>
+          ) : (
+            <>
+              <BriefForm brief={brief} meta={meta} onChange={edit} />
+              {meta.features.sample && (
+                <details className="pane-sample" open={sampleMode}>
+                  <summary>Build around a sample (optional)</summary>
+                  <SampleTab
+                    songId={song.id}
+                    meta={meta}
+                    onBrief={(b) => {
+                      setBrief(b);
+                      latest.current = { id: song.id, brief: b };
+                    }}
+                    onUpload={(f) => upload(f, "sample")}
+                    onError={fail}
+                  />
+                </details>
+              )}
+              {preview && (
+                <details className="preview">
+                  <summary>What the AI will hear</summary>
+                  <p className="caption">{preview.caption}</p>
+                  {preview.removed.length > 0 && <p className="check drift">Removed from your notes: {preview.removed.join(", ")}</p>}
+                </details>
+              )}
+            </>
+          )}
+        </div>
+        {pane === "brief" && song && brief && (
+          <div className="pane-foot">
+            {sampleMode ? (
+              <button
+                type="button"
+                className="primary big"
+                onClick={() => {
+                  void flush().catch(() => undefined);
+                  closePane();
+                  window.setTimeout(() => go("step-arrange"), 50);
+                }}
+              >
+                Go to Arrange
+              </button>
+            ) : (
+              <button type="button" className="primary big" onClick={() => void generate()} disabled={active}>
+                {active ? "Making takes…" : `Make ${brief.takes} take${brief.takes > 1 ? "s" : ""}`}
+              </button>
+            )}
+            <p className="muted small">
+              {sampleMode
+                ? "A sample builds whole songs, so there are no short takes first."
+                : preview
+                  ? `${preview.key} · ${preview.bpm} BPM · ${meta.sketch_bars} bars (${Math.round(preview.duration_s)} s). The first take starts the engine, which can take a minute.`
+                  : ""}
+            </p>
+          </div>
         )}
-        <button type="button" role="tab" aria-selected={tab === "arrange"} className={tab === "arrange" ? "on" : ""} onClick={() => setTab("arrange")}>
-          Arrangement
-        </button>
-        {meta.features.studio && (
-          <button type="button" role="tab" aria-selected={tab === "studio"} className={tab === "studio" ? "on" : ""} onClick={() => setTab("studio")}>
-            Studio
-          </button>
-        )}
-      </div>
+      </aside>
     </>
   );
 
   return (
     <div className="app">
-      <header className="top">
-        <button type="button" className="menu" onClick={() => setMenuOpen(!menuOpen)} aria-label="Songs">
-          ☰
-        </button>
-        <h1>HipHop Studio</h1>
-        <span className="muted release">{meta.release} · {tab === "studio" ? "studio" : tab === "arrange" ? "arranged beat" : tab === "sample" ? "sample" : "beat sketchpad"}</span>
-        <span className="spacer" />
-        <span className={`chip ${engine.ready ? "ok" : ""}`} title="The engine starts when you make a beat">
-          {engine.ready ? "● Engine running" : "○ Engine starts on demand"}
-        </span>
-        {engine.started_by_app && (
-          <button type="button" className="link" onClick={() => api.engineStop().then((e) => setMeta({ ...meta, engine: e }))}>
-            Free GPU
-          </button>
-        )}
-      </header>
-
-      <aside className={`side ${menuOpen ? "open" : ""}`}>
-        <button type="button" className="primary wide" onClick={() => setCreating(!creating)}>
-          + New beat
-        </button>
-        {creating && (
-          <div className="chips newpick">
-            {meta.subgenres.map((s) => (
-              <button key={s.id} type="button" onClick={() => void createSong(s.id)}>
-                {s.label}
-              </button>
-            ))}
-          </div>
-        )}
-        <ul>
-          {projects.map((p) => (
-            <li key={p.id}>
-              <button
-                type="button"
-                className={song?.id === p.id ? "on" : ""}
-                onClick={() => void Promise.all([flush(), flushArr()]).then(() => open(p.id), () => undefined)}
-              >
-                <span>{p.title}</span>
-                <span className="muted small">
-                  {p.takes_ok} takes{p.kept ? ` · ${p.kept} kept` : ""}
-                </span>
-              </button>
-            </li>
-          ))}
-        </ul>
-        {projects.length === 0 && <p className="muted">No songs yet. Start with “New beat”.</p>}
-      </aside>
+      {header}
+      {sidebar}
 
       <main>
         {error && (
@@ -384,137 +468,35 @@ export default function App() {
           <div className="empty">
             <h2>Make a beat from a brief</h2>
             <p className="muted">Pick a subgenre, adjust what you care about, get up to four takes.</p>
-            <button type="button" className="primary" onClick={() => setCreating(true)}>
+            <button type="button" className="primary" onClick={openNew}>
               + New beat
             </button>
           </div>
         ) : (
-          tab === "sample" ? (
-            <div className="arrange">
-              {titleBar}
-              <SampleTab
-                songId={song.id}
-                meta={meta}
-                onBrief={(b) => {
-                  setBrief(b);
-                  latest.current = { id: song.id, brief: b };
-                }}
-                onUpload={(f) => upload(f, "sample")}
-                onError={fail}
-              />
-            </div>
-          ) : tab === "studio" && arr ? (
-            <div className="arrange">
-              {titleBar}
-              <Studio
-                songId={song.id}
-                meta={meta}
-                takes={takes}
-                arrangement={arr}
-                bpm={brief.bpm}
-                version={savedVersion}
-                busy={active}
-                assets={assets}
-                onUpload={(f) => upload(f, "vocal")}
-                onSong={setTakes}
-                onArrangement={editArr}
-                onRate={(id, r) => void mutate(api.rate(song.id, id, r))}
-                onDelete={(id) => void mutate(api.deleteTake(song.id, id))}
-                onError={fail}
-              />
-            </div>
-          ) : tab === "arrange" && arr ? (
-            <div className="arrange">
-              {titleBar}
-              <div className="make inline">
-                <button type="button" className="primary big" onClick={() => void generateSong()} disabled={active}>
-                  {active ? "Making…" : `Make song (${brief.takes} take${brief.takes > 1 ? "s" : ""})`}
-                </button>
-                <p className="muted small">
-                  {arr.sections.reduce((n, s) => n + s.bars, 0)} bars at {brief.bpm} BPM, built from your brief and
-                  sections. Takes are locked to the bar grid, then split into Drums + 808 and Music.
-                </p>
-              </div>
-              <ArrangementEditor
-                arrangement={arr}
-                meta={meta}
-                assets={assets}
-                bpm={brief.bpm}
-                playheadBar={playhead}
-                onChange={editArr}
-                onUpload={(f) => upload(f, "tag")}
-              />
-              <VocalPlan
-                arrangement={arr}
-                brief={brief}
-                meta={meta}
-                takes={takes}
-                busy={active}
-                onChange={editArr}
-                onMake={(id, n) => void makeVocals(id, n)}
-              />
-              <div className="takes-head" id="song-takes">
-                <h3>Song takes</h3>
-                <label className="muted small">
-                  <input type="checkbox" checked={hideDiscarded} onChange={(e) => setHideDiscarded(e.target.checked)} /> Hide
-                  discarded
-                </label>
-              </div>
-              {songTakes.length === 0 && <p className="muted">No song takes yet. Set the sections, then press “Make song”.</p>}
-              {songTakes.map((t) => (
-                <TakeCard
-                  key={t.id}
-                  songId={song.id}
-                  take={t}
-                  version={savedVersion}
-                  stale={isStale(t)}
-                  onTime={(s) => setPlayhead(s === null ? null : barAtS(t.tempo_map, t.bpm ?? brief.bpm, s))}
-                  formats={meta.export_formats}
-                  onRate={(r) => void mutate(api.rate(song.id, t.id, r))}
-                  onDelete={() => void mutate(api.deleteTake(song.id, t.id))}
-                />
-              ))}
-            </div>
-          ) : (
-          <div className="cols">
-            <div className="left">
-              {titleBar}
-              <BriefForm brief={brief} meta={meta} onChange={edit} />
-            </div>
+          <div className="workspace">
+            <Stepper
+              states={states}
+              onGo={(i) => (i === 0 ? setPane("brief") : go(["", "step-takes", "step-arrange", "step-edit", "song-takes"][i]))}
+            />
 
-            <div className="right">
-              <div className="make">
-                <button type="button" className="primary big" onClick={() => void generate()} disabled={active || brief.sample.mode !== "none"}>
-                  {active ? "Making takes…" : `Make ${brief.takes} take${brief.takes > 1 ? "s" : ""}`}
-                </button>
-                {brief.sample.mode !== "none" && (
-                  <p className="muted small">Sample mode builds whole songs. Use Make song on the Arrangement tab.</p>
-                )}
-                <p className="muted small">
-                  {preview
-                    ? `${preview.key} · ${preview.bpm} BPM · ${meta.sketch_bars} bars (${Math.round(preview.duration_s)} s). The first take starts the engine, which can take a minute.`
-                    : ""}
-                </p>
-              </div>
-
-              {preview && (
-                <details className="preview">
-                  <summary>What the AI will hear</summary>
-                  <p className="caption">{preview.caption}</p>
-                  {preview.removed.length > 0 && (
-                    <p className="check drift">Removed from your notes: {preview.removed.join(", ")}</p>
-                  )}
-                </details>
-              )}
-
-              <div className="takes-head" id="takes">
+            <section className="step" id="step-takes" aria-label="Takes">
+              <div className="step-head">
                 <h3>Takes</h3>
+                <span className="spacer" />
+                <button type="button" onClick={() => setPane("brief")}>
+                  Edit brief
+                </button>
+                {!sampleMode && (
+                  <button type="button" className="primary" onClick={() => void generate()} disabled={active}>
+                    {active ? "Making…" : hasSketch ? `Make ${brief.takes} more` : `Make ${brief.takes} take${brief.takes > 1 ? "s" : ""}`}
+                  </button>
+                )}
                 <label className="muted small">
-                  <input type="checkbox" checked={hideDiscarded} onChange={(e) => setHideDiscarded(e.target.checked)} /> Hide
-                  discarded
+                  <input type="checkbox" checked={hideDiscarded} onChange={(e) => setHideDiscarded(e.target.checked)} /> Hide discarded
                 </label>
               </div>
-              {shown.length === 0 && <p className="muted">No takes yet. Press “Make” to hear the first ones.</p>}
+              {sampleMode && <p className="muted">A sample builds whole songs. Go straight to Arrange and press Make song.</p>}
+              {!sampleMode && shown.length === 0 && <p className="muted">No takes yet. Press “Make” to hear the first ones.</p>}
               {shown.map((t) => (
                 <TakeCard
                   key={t.id}
@@ -525,11 +507,93 @@ export default function App() {
                   onDelete={() => void mutate(api.deleteTake(song.id, t.id))}
                 />
               ))}
-            </div>
+            </section>
+
+            <section className="step" id="step-arrange" aria-label="Arrange">
+              <div className="step-head">
+                <h3>Arrange</h3>
+              </div>
+              {!arr ? (
+                <p className="locked muted">Loading the arrangement…</p>
+              ) : (
+                <>
+                  <div className="make inline">
+                    <button type="button" className="primary big" onClick={() => void generateSong()} disabled={active}>
+                      {active ? "Making…" : `Make song (${brief.takes} take${brief.takes > 1 ? "s" : ""})`}
+                    </button>
+                    <p className="muted small">
+                      {arr.sections.reduce((n, s) => n + s.bars, 0)} bars at {brief.bpm} BPM, built from your brief and
+                      sections. Takes are locked to the bar grid, then split into Drums + 808 and Music.
+                    </p>
+                  </div>
+                  <ArrangementEditor
+                    arrangement={arr}
+                    meta={meta}
+                    assets={assets}
+                    bpm={brief.bpm}
+                    playheadBar={playhead}
+                    onChange={editArr}
+                    onUpload={(f) => upload(f, "tag")}
+                  />
+                  <VocalPlan
+                    arrangement={arr}
+                    brief={brief}
+                    meta={meta}
+                    takes={takes}
+                    busy={active}
+                    onChange={editArr}
+                    onMake={(id, n) => void makeVocals(id, n)}
+                  />
+                  <div className="takes-head" id="song-takes">
+                    <h3>Song takes</h3>
+                  </div>
+                  {songTakes.length === 0 && <p className="muted">No song takes yet. Set the sections, then press “Make song”.</p>}
+                  {songTakes.map((t) => (
+                    <TakeCard
+                      key={t.id}
+                      songId={song.id}
+                      take={t}
+                      version={savedVersion}
+                      stale={isStale(t)}
+                      onTime={(s) => setPlayhead(s === null ? null : barAtS(t.tempo_map, t.bpm ?? brief.bpm, s))}
+                      formats={meta.export_formats}
+                      onRate={(r) => void mutate(api.rate(song.id, t.id, r))}
+                      onDelete={() => void mutate(api.deleteTake(song.id, t.id))}
+                    />
+                  ))}
+                </>
+              )}
+            </section>
+
+            <section className="step" id="step-edit" aria-label="Edit">
+              <div className="step-head">
+                <h3>Edit</h3>
+              </div>
+              {!hasSong || !arr || !meta.features.studio ? (
+                <p className="locked muted">Edit unlocks when a song take is ready. Change bars, split the vocals, switch the beat.</p>
+              ) : (
+                <Studio
+                  songId={song.id}
+                  meta={meta}
+                  takes={takes}
+                  arrangement={arr}
+                  bpm={brief.bpm}
+                  version={savedVersion}
+                  busy={active}
+                  assets={assets}
+                  onUpload={(f) => upload(f, "vocal")}
+                  onSong={setTakes}
+                  onArrangement={editArr}
+                  onRate={(id, r) => void mutate(api.rate(song.id, id, r))}
+                  onDelete={(id) => void mutate(api.deleteTake(song.id, id))}
+                  onError={fail}
+                />
+              )}
+            </section>
           </div>
-          )
         )}
       </main>
+      {newBeatPane}
     </div>
   );
 }

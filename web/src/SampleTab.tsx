@@ -251,7 +251,7 @@ export default function SampleTab({ songId, meta, onBrief, onUpload, onError }: 
               <p className="muted small">An AI-made loop is original, so a song built on it is not marked practice only.</p>
             )}
             {!info.can_build && <p className="check drift">{info.why}</p>}
-            <p className="muted small">Next: set the sections on the Arrangement tab and press Make song. Add strings or keys only in the hook from the Studio.</p>
+            <p className="muted small">Next: set the sections in the Arrange step and press Make song. Add strings or keys only in the hook from the Studio.</p>
             <button type="button" className="link danger" onClick={() => void run(() => api.sampleClear(songId))}>
               Stop using this sample
             </button>

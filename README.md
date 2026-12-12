@@ -20,10 +20,14 @@ Plan and release order (R0 to R6): see the design doc, summarised in `docs/R0.md
   them in the Studio, your own lead, 5-stem export. [docs/R4.md](docs/R4.md)
 - **R5, samples and instruments**: build a beat around a loop (upload or AI-made), match
   its tempo and key, flip it, add an instrument on one section. [docs/R5.md](docs/R5.md)
-- **R6, drafts, beat switch, phone** (this branch): whole-song MiniMax drafts that open as editable
+- **R6, drafts, beat switch, phone**: whole-song MiniMax drafts that open as editable
   lanes, a beat switch across tempo or key joined on the bar line, an optional chord lock with a
   Harmony Check on the Music lane, and phone access over Wi-Fi (`hhs serve --lan`).
   [docs/R6.md](docs/R6.md)
+- **UI refactor, progressive flow** (this branch): the app opens on your song, "New beat" opens a
+  side pane with the brief and an optional sample, and arranging and editing are one workspace.
+  Edit has a "Split vocals and mute" button, so a version can export as the instrumental.
+  [docs/UI.md](docs/UI.md)
 
 ## Quick start
 

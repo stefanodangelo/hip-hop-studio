@@ -1,4 +1,5 @@
-import { Chips, Field, Seg } from "./controls";
+import { Chips, Field, Head, Seg } from "./controls";
+import { HELP } from "./help";
 import type { Brief, Meta } from "./types";
 
 type Props = { brief: Brief; meta: Meta; onChange: (b: Brief) => void };
@@ -52,8 +53,8 @@ export default function BriefForm({ brief, meta, onChange }: Props) {
   return (
     <div className="brief">
       <section>
-        <h3>Style</h3>
-        <Field label="Subgenre" hint="Picking one fills every field below with a working default">
+        <Head title="Style" info={HELP.style} />
+        <Field label="Subgenre" info={HELP.subgenre} hint="Picking one fills every field below with a working default">
           <div className="chips">
             {meta.subgenres.map((s) => (
               <button
@@ -69,7 +70,7 @@ export default function BriefForm({ brief, meta, onChange }: Props) {
           </div>
         </Field>
         <div className="row">
-          <Field label="BPM">
+          <Field label="BPM" info={HELP.bpm}>
             <input
               type="number"
               min={60}
@@ -80,11 +81,11 @@ export default function BriefForm({ brief, meta, onChange }: Props) {
               onChange={(e) => set({ bpm: Math.min(200, Math.max(60, Number(e.target.value) || 60)) })}
             />
           </Field>
-          <Field label="Feel">
+          <Field label="Feel" info={HELP.feel}>
             <Seg value={brief.feel} options={o.feel} onChange={(feel) => set({ feel })} />
           </Field>
         </div>
-        <Field label={`Swing ${brief.swing}%`} hint="Boom bap swings; trap and drill stay straight">
+        <Field label={`Swing ${brief.swing}%`} info={HELP.swing} hint="Boom bap swings; trap and drill stay straight">
           <input
             type="range"
             min={0}
@@ -101,11 +102,11 @@ export default function BriefForm({ brief, meta, onChange }: Props) {
         </p>
       )}
       <section>
-        <h3>Harmony</h3>
-        <Field label="Key colour" hint="Three moods instead of a chord palette">
+        <Head title="Harmony" info={HELP.harmony} />
+        <Field label="Key colour" info={HELP.keyColour} hint="Three moods instead of a chord palette">
           <Seg value={brief.key_colour} options={o.key_colour} disabled={locked} onChange={pickColour} />
         </Field>
-        <Field label="Key" hint="Auto uses the usual root for the subgenre">
+        <Field label="Key" info={HELP.key} hint="Auto uses the usual root for the subgenre">
           <select
             disabled={locked}
             value={brief.key_root ?? ""}
@@ -120,7 +121,7 @@ export default function BriefForm({ brief, meta, onChange }: Props) {
           </select>
         </Field>
         {!locked && (
-          <Field label="Chord lock" hint="Optional. Names the chords in the prompt for the whole song. Darkest first">
+          <Field label="Chord lock" info={HELP.chordLock} hint="Optional. Names the chords in the prompt for the whole song. Darkest first">
             <label className="check-row">
               <input
                 type="checkbox"
@@ -155,21 +156,21 @@ export default function BriefForm({ brief, meta, onChange }: Props) {
       </section>
 
       <section>
-        <h3>Drums and bass</h3>
-        <Field label="Backbeat">
+        <Head title="Drums and bass" info={HELP.drums} />
+        <Field label="Backbeat" info={HELP.backbeat}>
           <Seg value={brief.backbeat} options={o.backbeat} onChange={(backbeat) => set({ backbeat })} />
         </Field>
-        <Field label="Hi-hats" hint="Pick one or two">
+        <Field label="Hi-hats" info={HELP.hats} hint="Pick one or two">
           <Chips value={brief.hats} options={o.hats} onToggle={toggleHat} />
         </Field>
-        <Field label="808" hint="The biggest single trap and drill identifier">
+        <Field label="808" info={HELP.bass808} hint="The biggest single trap and drill identifier">
           <Chips value={brief.bass808} options={o.bass808} onToggle={toggleBass} />
         </Field>
       </section>
 
       {!locked && (
       <section>
-        <h3>Instruments</h3>
+        <Head title="Instruments" info={HELP.instruments} />
         <p className="muted">
           Up to {meta.max_instruments}. Tap ★ on a picked instrument to make it the lead melody.
         </p>
@@ -212,23 +213,23 @@ export default function BriefForm({ brief, meta, onChange }: Props) {
       )}
 
       <section>
-        <h3>Loop and takes</h3>
+        <Head title="Loop and takes" info={HELP.loopTakes} />
         <div className="row">
-          <Field label="Loop length">
+          <Field label="Loop length" info={HELP.loopBars}>
             <Seg
               value={brief.loop_bars}
               options={[2, 4, 8].map((n) => ({ id: n, label: `${n} bars` }))}
               onChange={(loop_bars) => set({ loop_bars })}
             />
           </Field>
-          <Field label="Takes per run">
+          <Field label="Takes per run" info={HELP.takes}>
             <Seg
               value={brief.takes}
               options={[1, 2, 3, 4].map((n) => ({ id: n, label: String(n) }))}
               onChange={(takes) => set({ takes })}
             />
           </Field>
-          <Field label="Seed">
+          <Field label="Seed" info={HELP.seed}>
             <input
               type="number"
               min={0}
@@ -237,7 +238,7 @@ export default function BriefForm({ brief, meta, onChange }: Props) {
             />
           </Field>
         </div>
-        <Field label="Extra notes" hint="Optional. Words that pull toward kids' or game music are removed">
+        <Field label="Extra notes" info={HELP.notes} hint="Optional. Words that pull toward kids' or game music are removed">
           <textarea
             rows={2}
             maxLength={300}
@@ -249,9 +250,9 @@ export default function BriefForm({ brief, meta, onChange }: Props) {
       </section>
 
       <section>
-        <h3>Vocals</h3>
+        <Head title="Vocals" info={HELP.vocals} />
         {!meta.vocals.available && <p className="hint warn">{meta.vocals.why}</p>}
-        <Field label="Layers" hint="Choose none for an instrumental. The words and the plan per section are in the Arrange step">
+        <Field label="Layers" info={HELP.vocalLayers} hint="Choose none for an instrumental. The words and the plan per section are in the Arrange step">
           <Chips
             value={brief.vocals.layers}
             options={meta.vocals.layers}
@@ -263,7 +264,7 @@ export default function BriefForm({ brief, meta, onChange }: Props) {
           />
         </Field>
         {brief.vocals.layers.length > 0 && (
-          <Field label="Voice" hint="One voice for the whole song">
+          <Field label="Voice" info={HELP.voice} hint="One voice for the whole song">
             <Chips
               value={[brief.vocals.voice || meta.vocals.default_voice]}
               options={meta.vocals.voices}
@@ -282,9 +283,10 @@ export default function BriefForm({ brief, meta, onChange }: Props) {
       </section>
 
       <section>
-        <h3>Engine</h3>
+        <Head title="Engine" info={HELP.engineSection} />
         <Field
           label="Make song engine"
+          info={HELP.makeEngine}
           hint="Sketches and every edit always run on ACE-Step. MiniMax only drafts whole songs"
         >
           <Seg

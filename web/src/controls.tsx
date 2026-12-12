@@ -1,12 +1,43 @@
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import type { Opt } from "./types";
+
+/** An "i" button that shows what a control does. It works by tap, so it also works on a phone. */
+export function Info({ about, text }: { about: string; text: string }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <button type="button" className="info" aria-label={`About ${about}`} aria-expanded={open} onClick={() => setOpen(!open)}>
+        i
+      </button>
+      {open && (
+        <div className="info-text" role="note">
+          {text.split("\n").map((p) => (
+            <p key={p}>{p}</p>
+          ))}
+        </div>
+      )}
+    </>
+  );
+}
+
+/** A panel heading with its info button. */
+export function Head({ title, info, about = title }: { title: string; info: string; about?: string }) {
+  return (
+    <div className="head">
+      <h3>{title}</h3>
+      <Info about={about} text={info} />
+    </div>
+  );
+}
 
 export function Field({
   label,
+  info,
   hint,
   children,
 }: {
   label: string;
+  info: string;
   hint?: string;
   children: ReactNode;
 }) {
@@ -14,6 +45,7 @@ export function Field({
     <div className="field">
       <div className="field-label">
         <span>{label}</span>
+        <Info about={label} text={info} />
         {hint && <span className="hint">{hint}</span>}
       </div>
       {children}

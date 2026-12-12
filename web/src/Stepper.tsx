@@ -1,3 +1,6 @@
+import { Info } from "./controls";
+import { HELP } from "./help";
+
 export type StepState = "done" | "now" | "next" | "locked";
 
 const NAMES = ["Brief", "Takes", "Arrange", "Edit", "Export"];
@@ -21,6 +24,7 @@ export default function Stepper({ states, onGo }: { states: StepState[]; onGo: (
           {n}
         </button>
       ))}
+      <Info about="the progress strip" text={HELP.steps} />
     </nav>
   );
 }

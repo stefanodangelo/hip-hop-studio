@@ -115,7 +115,7 @@ with sync_playwright() as p:
 
     # copy from another section (no AI)
     pg.get_by_role("button", name="Copy from another section").click()
-    pg.get_by_label("Copy from bar").fill("13")
+    pg.get_by_label("Copy from bar", exact=True).fill("13")
     n_before = pg.locator("select[aria-label='Version to edit'] option").count()
     pg.get_by_role("button", name="Copy now").click()
     pg.get_by_text("Copied bars 13–16 to bars 5–8").wait_for()
@@ -138,7 +138,7 @@ with sync_playwright() as p:
     # free text needs words, and banned words are removed
     pg.get_by_role("button", name="Describe it").click()
     pg.get_by_role("button", name="Select hook, bars 13 to 20").click() if False else None
-    pg.get_by_label("Describe the change").fill("playful darker 808, more space")
+    pg.get_by_label("Describe the change", exact=True).fill("playful darker 808, more space")
     pg.get_by_role("radio", name="Whole sections").click()
     pg.get_by_role("button", name="Select verse, bars 5 to 12").click()
     pg.get_by_role("radio", name="1", exact=True).click()

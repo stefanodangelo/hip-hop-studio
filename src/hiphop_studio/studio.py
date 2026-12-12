@@ -345,6 +345,7 @@ class StudioService:
                     caption=parent.caption, key=parent.key, bpm=parent.bpm, kind="song",
                     tempo_map=parent.tempo_map, bars=parent.bars, structure=parent.structure, grid=parent.grid,
                     split=parent.split, parent=parent.id, edit=dict(edit), status=status,  # type: ignore[arg-type]
+                    muted=list(parent.muted),
                 )  # fmt: skip
                 for k, v in (extra or {}).items():
                     setattr(take, k, v)

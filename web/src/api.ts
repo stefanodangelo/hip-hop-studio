@@ -1,4 +1,18 @@
-import type { Arrangement, Asset, Brief, Meta, Preview, ProjectSummary, SampleState, Song, SwitchBody, TakeSection } from "./types";
+import type {
+  Arrangement,
+  Asset,
+  Brief,
+  ImportAnalysis,
+  Meta,
+  Preview,
+  ProjectSummary,
+  SampleState,
+  Song,
+  SwitchBody,
+  TakeSection,
+  VocalAnalysis,
+  VocalImportBody,
+} from "./types";
 
 async function call<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(`/api${path}`, {
@@ -16,6 +30,13 @@ async function call<T>(path: string, init?: RequestInit): Promise<T> {
     throw new Error(detail);
   }
   return res.status === 204 ? (undefined as T) : ((await res.json()) as T);
+}
+
+async function send<T>(path: string, form: FormData): Promise<T> {
+  const res = await fetch(`/api${path}`, { method: "POST", body: form });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(typeof body.detail === "string" ? body.detail : res.statusText);
+  return body as T;
 }
 
 const json = (method: string, body?: unknown): RequestInit => ({
@@ -44,14 +65,30 @@ export const api = {
   generateSong: (id: string, takes: number) =>
     call<Song>(`/projects/${id}/generate-song`, json("POST", { takes })),
   assets: (id: string) => call<Asset[]>(`/projects/${id}/assets`),
-  uploadAsset: async (id: string, file: File, kind: "tag" | "vocal" | "sample" = "tag"): Promise<Asset> => {
+  uploadAsset: (id: string, file: File, kind: Asset["kind"] = "tag") => {
     const form = new FormData();
     form.append("file", file);
-    const res = await fetch(`/api/projects/${id}/assets?kind=${kind}`, { method: "POST", body: form });
-    const body = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(typeof body.detail === "string" ? body.detail : res.statusText);
-    return body as Asset;
+    return send<Asset>(`/projects/${id}/assets?kind=${kind}`, form);
   },
+  newImport: (file: File, title: string, subgenre: string) => {
+    const form = new FormData();
+    form.append("file", file);
+    form.append("title", title);
+    form.append("subgenre", subgenre);
+    return send<{ song: Song; file: string }>("/imports", form);
+  },
+  importAnalysis: (id: string, file: string, bpm?: number) =>
+    call<ImportAnalysis>(
+      `/projects/${id}/import/analysis?file=${encodeURIComponent(file)}${bpm ? `&bpm=${bpm}` : ""}`,
+    ),
+  importPreviewUrl: (id: string, file: string, bpm: number, firstBeat: number) =>
+    `/api/projects/${id}/import/preview?file=${encodeURIComponent(file)}&bpm=${bpm}&first_beat_s=${firstBeat}`,
+  runImport: (id: string, body: { file: string; bpm: number; first_beat_s: number }) =>
+    call<Song>(`/projects/${id}/import`, json("POST", body)),
+  analyseVocals: (id: string, takeId: string, body: { asset: string; mode: "song" | "vocals" }) =>
+    call<VocalAnalysis>(`/projects/${id}/takes/${takeId}/vocals/import/analyse`, json("POST", body)),
+  importVocals: (id: string, takeId: string, body: VocalImportBody) =>
+    call<Song>(`/projects/${id}/takes/${takeId}/vocals/import`, json("POST", body)),
   edit: (
     id: string,
     takeId: string,

@@ -4,6 +4,7 @@ from .comfy_client import ComfyClient, ComfyError, ComfyValidationError
 from .comfy_engine import ComfyEngine
 from .minimax_engine import MiniMaxEngine
 from .process import ManagedProcess, acestep_process, comfy_process
+from .separator_engine import SeparatorEngine
 from .templates import LintIssue, TemplateError, bind, lint, load_template, placeholders
 
 __all__ = [
@@ -18,6 +19,7 @@ __all__ = [
     "ManagedProcess",
     "MiniMaxEngine",
     "RunOutput",
+    "SeparatorEngine",
     "TemplateError",
     "UnsupportedJob",
     "acestep_process",

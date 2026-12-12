@@ -1,6 +1,7 @@
-"""Browser smoke for R4: Brief vocals, per-section plan, make vocals, Studio redo, own lead."""
+"""Browser smoke for R4: Brief vocals, per-section plan, make vocals, Studio redo, bring in vocals."""
 
 import io
+import re
 
 import numpy as np
 import soundfile as sf
@@ -80,17 +81,14 @@ with sync_playwright() as p:
     pg.wait_for_function("document.querySelector('.history').innerText.includes('More ad-libs 13–20')", timeout=120000)
     pg.screenshot(path="/tmp/v4_redo.png", full_page=True)
 
-    # own lead
-    pg.set_input_files(
-        "input[aria-label='Upload a lead']",
+    # a recording of just the voice, on the lead lane
+    vocals = pg.get_by_role("region", name="Bring in vocals")
+    vocals.get_by_role("radio", name="Just vocals").click()
+    vocals.get_by_label("Upload a file with vocals").set_input_files(
         files=[{"name": "my lead.wav", "mimeType": "audio/wav", "buffer": wav_bytes()}],
     )
-    pg.wait_for_function(
-        "document.querySelectorAll(\"select[aria-label='Lead file'] option\").length === 2", timeout=20000
-    )
-    pg.select_option("select[aria-label='Lead file']", index=1)
-    pg.get_by_role("button", name="Place the lead").click()
-    pg.get_by_text("Placed your lead.").wait_for(timeout=60000)
+    vocals.get_by_role("button", name="Place the vocals").click()
+    pg.get_by_role("button", name=re.compile("^Undo Vocals from")).wait_for(timeout=60000)
 
     pg.set_viewport_size({"width": 390, "height": 900})
     width = pg.evaluate("document.documentElement.scrollWidth")

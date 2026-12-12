@@ -18,22 +18,19 @@ it barely does. Every edit after the draft runs on ACE-Step."""
 from __future__ import annotations
 
 import logging
-import threading
-from pathlib import Path
 from typing import Any
 
 import numpy as np
-import soundfile as sf
 from scipy import signal
 
 from .arrangement import Arrangement, Section
 from .config import Settings
-from .engines.base import UnsupportedJob
 from .engines.minimax_engine import MAX_LYRICS, MAX_PROMPT
-from .jobs import JobResult, JobSpec, JobType
-from .projects import ProjectError, Song, Take
+from .jobs import JobSpec, JobType
+from .projects import Song, Take
 from .prompt import EnginePrompt
 from .regions import shift_audio
+from .separate import extract_stems
 from .stems import split_drums_music
 
 log = logging.getLogger(__name__)
@@ -231,62 +228,8 @@ class DraftService:
     ) -> tuple[dict[str, np.ndarray], dict[str, Any]]:
         if not self.wants_vocals(song):
             return split_draft(audio, sr, None, None)
-        folder = self.store.audio_dir(song_id) / "_tmp"
-        folder.mkdir(parents=True, exist_ok=True)
-        src = folder / f"draft-src-{take.id}.wav"
-        sf.write(str(src), np.clip(audio, -1.0, 1.0), sr, subtype="PCM_24")
-        stems: dict[str, np.ndarray] = {}
-        try:
-            for name, track in (
-                ("vocal", self.settings.acestep_lead_track),
-                ("backing", self.settings.acestep_backing_track),
-            ):
-                out = self._extract(song_id, take, src, track, len(audio) / sr)
-                try:
-                    data, asr = sf.read(str(out), dtype="float32", always_2d=True)
-                finally:
-                    Path(out).unlink(missing_ok=True)
-                stems[name] = _fit_length(_to_stereo(data, asr, sr), len(audio))
-        finally:
-            src.unlink(missing_ok=True)
+        stems = extract_stems(self.base, self.settings, song_id, audio, sr, take.seed)
         return split_draft(audio, sr, stems["vocal"], stems["backing"])
-
-    def _extract(self, song_id: str, take: Take, src: Path, track: str, seconds: float) -> str:
-        done = threading.Event()
-        box: dict[str, JobResult | None] = {"result": None}
-
-        def finished(record: Any) -> None:
-            box["result"] = record.result
-            done.set()
-
-        spec = JobSpec(
-            JobType.EXTRACT,
-            track=track,
-            model="base",
-            source_audio=src,
-            duration_s=max(10.0, seconds),
-            seed=take.seed,
-            label=f"extract/{track}",
-        )
-        try:
-            spec.validate()
-        except ValueError as exc:
-            raise ProjectError(str(exc)) from None
-        self.base.jobs.submit(
-            self.base.backend,
-            spec,
-            out_dir=self.store.audio_dir(song_id) / "_tmp",
-            before=lambda: self.base.manager.ensure(self.base.backend),
-            on_done=finished,
-        )
-        if not done.wait(timeout=self.settings.job_timeout_s * 2 + 60):
-            raise TimeoutError("the engine did not answer in time")
-        result = box["result"]
-        if result is None or result.status != "ok" or not result.outputs:
-            raise UnsupportedJob(
-                result.error if result and result.error else "the engine returned no audio"
-            )
-        return str(result.outputs[0])
 
     def notes(
         self, raw_seconds: float, est_bpm: float | None, planned_bars: int, bpm: int
@@ -307,19 +250,3 @@ class DraftService:
                     "section lengths to match the draft if the sections do not line up"
                 )
         return out
-
-
-def _to_stereo(data: np.ndarray, sr: int, target: int) -> np.ndarray:
-    from math import gcd
-
-    x = np.repeat(data, 2, axis=1) if data.shape[1] == 1 else data[:, :2]
-    if sr != target:
-        g = gcd(sr, target)
-        x = signal.resample_poly(x, target // g, sr // g, axis=0).astype("float32")
-    return x.astype("float32")
-
-
-def _fit_length(x: np.ndarray, n: int) -> np.ndarray:
-    if len(x) >= n:
-        return x[:n]
-    return np.pad(x, ((0, n - len(x)), (0, 0)))

@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import logging
 import re
-import threading
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -29,8 +28,8 @@ from .arrangement import (
 )
 from .banned import filter_text
 from .config import Settings
-from .draft import FIT_WARN_PCT, _fit_length, _to_stereo, fit_vocal
-from .jobs import JobResult, JobSpec, JobType
+from .draft import FIT_WARN_PCT, fit_vocal
+from .jobs import JobSpec, JobType
 from .phrases import (
     ADLIB_DELIVERY,
     ADLIB_DENSITY,
@@ -55,6 +54,7 @@ from .regions import (
     window_for,
 )
 from .sectionmap import take_arrangement
+from .separate import extract_stems, run_queued
 from .songrender import read_audio_any, safe_asset_name, to_stereo
 from .studio import StudioService, _read, _stereo, _to_sr
 
@@ -460,29 +460,7 @@ class VocalService:
         if not harmonic:
             raise ProjectError("this version has no Music or Sample lane to take vocals from")
         src_mix = sum(lanes[x] for x in harmonic)
-        folder = self.store.audio_dir(song_id) / "_tmp"
-        folder.mkdir(parents=True, exist_ok=True)
-        src = folder / f"split-src-{take.id}.wav"
-        sf.write(str(src), np.clip(src_mix, -1.0, 1.0), sr, subtype="PCM_24")
-        stems: dict[str, np.ndarray] = {}
-        try:
-            for name, track in (
-                ("vocal", self.settings.acestep_lead_track),
-                ("backing", self.settings.acestep_backing_track),
-            ):
-                spec = JobSpec(
-                    JobType.EXTRACT, track=track, model="base", source_audio=src,
-                    duration_s=max(10.0, len(src_mix) / sr), seed=take.seed,
-                    label=f"extract/{track}",
-                )  # fmt: skip
-                out = Path(self._job(song_id, take, spec))
-                try:
-                    data, asr = sf.read(str(out), dtype="float32", always_2d=True)
-                finally:
-                    out.unlink(missing_ok=True)
-                stems[name] = _fit_length(_to_stereo(data, asr, sr), len(src_mix))
-        finally:
-            src.unlink(missing_ok=True)
+        stems = extract_stems(self.base, self.settings, song_id, src_mix, sr, take.seed)
         fit = fit_vocal(src_mix, stems["vocal"], sr)
         if fit["fit_pct"] < FIT_WARN_PCT:
             raise ProjectError(
@@ -775,28 +753,10 @@ class VocalService:
         return self.store.load(song_id).brief.seed
 
     def _job(self, song_id: str, take: Take, spec: JobSpec) -> str:
-        done = threading.Event()
-        box: dict[str, JobResult | None] = {"result": None}
-
-        def finished(record: Any) -> None:
-            box["result"] = record.result
-            done.set()
-
-        self.base.jobs.submit(
-            self.base.backend,
-            spec,
-            out_dir=self.store.audio_dir(song_id) / "_tmp",
-            before=lambda: self.base.manager.ensure(self.base.backend),
-            on_done=finished,
-        )
-        if not done.wait(timeout=self.settings.job_timeout_s * 2 + 60):
-            raise TimeoutError("the engine did not answer in time")
-        result = box["result"]
-        if result is None or result.status != "ok" or not result.outputs:
-            raise RuntimeError(
-                result.error if result and result.error else "the engine returned no audio"
-            )
-        return result.outputs[0]
+        return run_queued(
+            self.base, self.base.backend, song_id, spec, self.settings.job_timeout_s * 2 + 60,
+            lambda: self.base.manager.ensure(self.base.backend),
+        )[0]  # fmt: skip
 
     def _place(
         self,

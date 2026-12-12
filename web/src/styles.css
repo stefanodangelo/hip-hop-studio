@@ -258,18 +258,6 @@ button.link.danger:hover { color: var(--bad); }
 .pending.failed { border-color: #6b2c2c; }
 .next-step { display: flex; justify-content: flex-end; margin-top: 1.2rem; }
 
-/* Studio: the song's sections */
-.sec-list { list-style: none; margin: 0.6rem 0; padding: 0; display: grid; gap: 0.35rem; }
-.sec-row { display: grid; grid-template-columns: 6.5rem 8rem 1fr 4.5rem auto; gap: 0.5rem; align-items: center; }
-.sec-row input[type="text"] { background: var(--panel2); border: 1px solid var(--line); border-radius: 8px; padding: 0.45rem 0.6rem; min-width: 0; }
-.sec-tools { display: flex; gap: 0.25rem; }
-.sec-tools button { width: 2rem; height: 2rem; padding: 0; border-radius: 6px; background: var(--panel2); border: 1px solid var(--line); color: var(--text); }
-.sec-tools button:disabled { opacity: 0.35; }
-@media (max-width: 900px) {
-  .sec-row { grid-template-columns: 1fr 1fr; }
-  .sec-at { grid-column: 1 / -1; }
-}
-
 /* Studio vocals: one lyrics box per section, and the vocals on/off switch */
 .lyrics { display: grid; gap: 0.6rem; margin: 0.6rem 0 0.8rem; }
 .lyr { border: 1px solid var(--line); border-radius: 10px; padding: 0.5rem 0.7rem; background: var(--panel2); }
@@ -284,11 +272,36 @@ button.link.danger:hover { color: var(--bad); }
 .switch input:focus-visible + .track { outline: 2px solid var(--accent); outline-offset: 2px; }
 .switch input:disabled + .track { opacity: 0.5; }
 
-/* Studio: + and − on each section of the bar grid */
-.g-sec-wrap { flex: none; display: flex; align-items: stretch; gap: 1px; min-width: 0; border-right: 2px solid var(--panel); border-radius: 4px; overflow: hidden; }
-.g-sec-wrap .g-sec { flex: 1 1 auto; min-width: 0; width: auto; border-right: 0; border-radius: 0; }
-.g-sec-tool { flex: none; width: 18px; padding: 0; border: 0; background: #ffffff14; color: var(--text); font-size: 0.8rem; line-height: 1; }
-.g-sec-tool:hover:not(:disabled) { background: var(--accent); color: var(--accent-text); }
-.g-sec-tool:disabled { opacity: 0.35; }
+/* Studio: the section strip over the bar grid. Lines drag, sections drag, + on a line, − on a section */
+.g-sections { padding: 0 12px 0 0; }
+.s-strip { position: relative; display: flex; height: 34px; flex: none; }
+.s-strip.dragging-line, .s-strip.dragging-line * { cursor: ew-resize !important; }
+.s-strip.dragging-move, .s-strip.dragging-move * { cursor: grabbing !important; }
+.s-block { position: relative; flex: none; display: flex; min-width: 0; border-right: 2px solid var(--panel); border-radius: 5px; overflow: hidden; background: var(--panel2); transition: opacity 0.1s; }
+.s-block.k-hook { background: #3a2c10; } .s-block.k-verse { background: #1d2a3a; } .s-block.k-intro, .s-block.k-outro { background: #25262a; } .s-block.k-bridge { background: #2c1f3a; }
+.s-block.moving { outline: 2px solid var(--accent); outline-offset: -2px; opacity: 0.85; z-index: 2; }
+.s-body { flex: 1 1 auto; min-width: 0; padding: 0 8px; border: 0; background: none; color: var(--text); font: inherit; font-size: 0.72rem; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: grab; touch-action: none; user-select: none; }
+.s-body:hover { background: #ffffff0c; }
+.s-del { position: absolute; top: 50%; right: 8px; transform: translateY(-50%); width: 20px; height: 20px; padding: 0; border-radius: 50%; border: 1px solid #ffffff30; background: var(--panel); color: var(--text); font-size: 0.9rem; line-height: 1; display: grid; place-items: center; opacity: 0; pointer-events: none; transition: opacity 0.1s; }
+.s-block:hover .s-del:not(:disabled), .s-del:focus-visible { opacity: 1; pointer-events: auto; }
+.s-del:hover { background: var(--bad); border-color: var(--bad); color: #160808; }
+.s-strip.dragging-line .s-del, .s-strip.dragging-move .s-del { opacity: 0 !important; }
+.s-line { position: absolute; top: -3px; bottom: -3px; width: 14px; margin-left: -7px; z-index: 4; display: grid; place-items: center; }
+.s-line.inner { cursor: ew-resize; touch-action: none; }
+.s-line.inner::before { content: ""; position: absolute; top: 0; bottom: 0; left: 6px; width: 2px; border-radius: 1px; background: transparent; transition: background 0.1s; }
+.s-line.inner:hover::before, .s-line.inner:focus-visible::before, .s-line.on::before { background: var(--accent); }
+.s-line:focus-visible { outline: none; }
+.s-add { position: relative; width: 22px; height: 22px; padding: 0; border-radius: 50%; border: 0; background: var(--accent); color: var(--accent-text); font-size: 1rem; font-weight: 700; line-height: 1; display: grid; place-items: center; box-shadow: 0 1px 4px #0009; opacity: 0; pointer-events: none; transform: scale(0.7); transition: opacity 0.1s, transform 0.1s; }
+.s-line:hover .s-add:not(:disabled), .s-add:focus-visible { opacity: 1; pointer-events: auto; transform: scale(1); }
+.s-strip.dragging-line .s-add, .s-strip.dragging-move .s-add { opacity: 0 !important; }
+.s-strip .s-add:disabled, .s-strip .s-del:disabled { opacity: 0; pointer-events: none; }
+.s-order { margin: 0.8rem 0 0.6rem; padding: 0.8rem; border: 1px solid var(--accent); border-radius: 10px; background: var(--panel2); display: grid; gap: 0.5rem; }
+.s-order p { margin: 0; }
+.s-order .actions button.primary { background: var(--accent); color: var(--accent-text); border-color: var(--accent); font-weight: 700; }
+.confirm .actions, .s-order .actions { display: flex; gap: 0.5rem; flex-wrap: wrap; align-items: center; }
+.confirm { position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%); z-index: 21; width: min(26rem, calc(100vw - 2rem)); background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 1.1rem 1.2rem; box-shadow: 0 1.2rem 3rem #000a; display: grid; gap: 0.7rem; }
+.confirm h3 { margin: 0; }
+.confirm .small p { margin: 0 0 0.4rem; }
+.actions button.danger { background: var(--bad); border-color: var(--bad); color: #160808; font-weight: 650; }
 .add-section { margin-top: 0.8rem; padding: 0.8rem; border: 1px solid var(--accent); border-radius: 10px; background: var(--panel2); display: grid; gap: 0.5rem; }
 .add-section p { margin: 0; }

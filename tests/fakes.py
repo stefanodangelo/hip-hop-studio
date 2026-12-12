@@ -4,13 +4,19 @@ from __future__ import annotations
 
 import io
 import json
+import tempfile
 import uuid
+from pathlib import Path
 from typing import Any
 
 import numpy as np
 import soundfile as sf
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, Response
+from scipy import signal
+
+from hiphop_studio.engines.base import Engine, EngineError, RunOutput
+from hiphop_studio.jobs import JobSpec, JobType
 
 SR = 22050
 
@@ -72,8 +78,6 @@ def band_stem(raw: bytes, low_hz: float, high_hz: float) -> bytes:
     """What a good vocal extraction returns for a draft whose voices sit in one band: the part of
     the source inside that band. The real model generates its stem; this one is cut out of the
     source, so the split can be checked against known content."""
-    from scipy import signal
-
     data, sr = sf.read(io.BytesIO(raw), dtype="float32", always_2d=True)
     sos = signal.butter(4, [low_hz, high_hz], btype="band", fs=sr, output="sos")
     out = signal.sosfiltfilt(sos, data, axis=0).astype("float32")
@@ -453,3 +457,32 @@ def make_minimax_app(
         }
 
     return app
+
+
+# --- the vocal separator ----------------------------------------------------------------------------
+class FakeSeparator(Engine):
+    """Stands in for the separation model: the "voice" in these tests is whatever sounds between
+    1.8 and 2.8 kHz, so what it returns can be checked against what went in."""
+
+    name = "separator"
+
+    def __init__(self, fail: str = "") -> None:
+        self.calls = 0
+        self.fail = fail
+
+    def supports(self, job_type: JobType) -> tuple[bool, str]:
+        return job_type is JobType.SEPARATE, "only separates"
+
+    def run(self, spec: JobSpec, out_dir: Path) -> RunOutput:
+        self.calls += 1
+        if self.fail:
+            raise EngineError(self.fail)
+        out_dir.mkdir(parents=True, exist_ok=True)
+        folder = Path(tempfile.mkdtemp(dir=out_dir))
+        data, sr = sf.read(str(spec.source_audio), dtype="float32", always_2d=True)
+        sos = signal.butter(6, LEAD_BAND, btype="band", fs=sr, output="sos")
+        vocals = signal.sosfiltfilt(sos, data, axis=0).astype("float32")
+        outputs = [folder / "vocals.flac", folder / "instrumental.flac"]
+        sf.write(str(outputs[0]), vocals, sr)
+        sf.write(str(outputs[1]), np.clip(data - vocals, -1.0, 1.0), sr)
+        return RunOutput(outputs)

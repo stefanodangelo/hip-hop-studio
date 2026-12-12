@@ -26,12 +26,23 @@ VOCAL_PREFIX = "vocal_"  # uploaded lead vocals are kept apart from producer tag
 SAMPLE_PREFIX = "sample_"  # R5: loops for sample mode, uploaded or generated
 MAX_SAMPLE_ASSET_BYTES = 60 * 1024 * 1024
 MAX_SAMPLE_ASSET_SECONDS = 240.0
+SONG_PREFIX = "song_"  # whole songs: imports, and songs to take vocals from
+MAX_SONG_ASSET_BYTES = 120 * 1024 * 1024
+MAX_SONG_ASSET_SECONDS = 600.0
+# size and length limits, and the name prefix, for each kind of upload
+ASSET_LIMITS = {
+    "tag": (MAX_ASSET_BYTES, MAX_ASSET_SECONDS, ""),
+    "vocal": (MAX_VOCAL_ASSET_BYTES, MAX_VOCAL_ASSET_SECONDS, VOCAL_PREFIX),
+    "sample": (MAX_SAMPLE_ASSET_BYTES, MAX_SAMPLE_ASSET_SECONDS, SAMPLE_PREFIX),
+    "song": (MAX_SONG_ASSET_BYTES, MAX_SONG_ASSET_SECONDS, SONG_PREFIX),
+}
 
 
 def asset_kind(name: str) -> str:
-    if name.startswith(VOCAL_PREFIX):
-        return "vocal"
-    return "sample" if name.startswith(SAMPLE_PREFIX) else "tag"
+    for kind, (_bytes, _seconds, prefix) in ASSET_LIMITS.items():
+        if prefix and name.startswith(prefix):
+            return kind
+    return "tag"
 
 
 def safe_asset_name(name: str) -> str:
@@ -89,18 +100,10 @@ class SongRenderer:
     def save_asset(
         self, song_id: str, filename: str, content: bytes, kind: str = "tag"
     ) -> dict[str, object]:
-        vocal, sample = kind == "vocal", kind == "sample"
-        big = (
-            MAX_VOCAL_ASSET_BYTES
-            if vocal
-            else MAX_SAMPLE_ASSET_BYTES
-            if sample
-            else MAX_ASSET_BYTES
-        )
+        big, limit, prefix = ASSET_LIMITS[kind]
         if len(content) > big:
             raise ProjectError(f"that file is over {big // (1024 * 1024)} MB")
         name = safe_asset_name(filename)
-        prefix = VOCAL_PREFIX if vocal else SAMPLE_PREFIX if sample else ""
         if prefix and not name.startswith(prefix):
             name = prefix + name
         folder = self.store.assets_dir(song_id)
@@ -112,13 +115,6 @@ class SongRenderer:
         except ProjectError:
             path.unlink(missing_ok=True)
             raise
-        limit = (
-            MAX_VOCAL_ASSET_SECONDS
-            if vocal
-            else MAX_SAMPLE_ASSET_SECONDS
-            if sample
-            else MAX_ASSET_SECONDS
-        )
         if len(data) / sr > limit:
             path.unlink(missing_ok=True)
             raise ProjectError(f"{kind} files are limited to {limit:g} seconds")
@@ -130,11 +126,15 @@ class SongRenderer:
         for p in sorted(folder.glob("*")) if folder.is_dir() else []:
             if p.suffix.lower() in ASSET_EXTENSIONS:
                 try:
-                    data, sr = read_audio_any(p)
+                    try:  # the header is enough, and whole songs are slow to decode
+                        seconds = sf.info(str(p)).duration
+                    except (RuntimeError, sf.LibsndfileError):
+                        data, sr = read_audio_any(p)
+                        seconds = len(data) / sr
                     out.append(
                         {
                             "name": p.name,
-                            "duration_s": round(len(data) / sr, 2),
+                            "duration_s": round(seconds, 2),
                             "kind": asset_kind(p.name),
                         }
                     )

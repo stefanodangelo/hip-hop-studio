@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "./api";
 import { makeEvent } from "./Arrangement";
-import { Field, Head, Seg } from "./controls";
+import { Confirm, Field, Head, Seg } from "./controls";
 import { HELP } from "./help";
 import { barAtS, barStartS } from "./tempo";
 import type { AnyLane, ArrEvent, Arrangement as Arr, Asset, Meta, Section, SwitchBody, Take, TakeSection, VocalLane } from "./types";
-import SectionsPanel from "./SectionsPanel";
+import BringInVocals from "./BringInVocals";
+import SectionStrip from "./SectionStrip";
 import StudioVocals from "./StudioVocals";
 
 const laneName = (id: string, meta: Meta) =>
@@ -111,6 +112,11 @@ function EditNotes({ t }: { t: Take }) {
           ⚠ {e.failed.length} part{e.failed.length > 1 ? "s" : ""} could not be made: {e.failed.map((f) => f.step).join("; ")}
         </p>
       )}
+      {e.notes?.map((n) => (
+        <p key={n} className="muted small">
+          {n}
+        </p>
+      ))}
       {e.length_note && <p className="check drift">⚠ {e.length_note}</p>}
       {e.removed.length > 0 && <p className="check drift">Removed from your description: {e.removed.join(", ")}</p>}
     </>
@@ -126,7 +132,9 @@ type Props = {
   version: string;
   busy: boolean;
   assets: Asset[];
-  onUpload: (f: File) => Promise<void>;
+  /** The song was started from an audio file. */
+  imported: boolean;
+  onUpload: (f: File) => Promise<Asset | undefined>;
   onSong: (takes: Take[]) => void;
   onArrangement: (a: Arr) => void;
   onRate: (takeId: string, r: "keep" | "discard" | null) => void;
@@ -142,8 +150,11 @@ export default function Studio(p: Props) {
   const songTakes = useMemo(() => p.takes.filter((t) => t.kind === "song" && t.status === "ok" && t.lanes), [p.takes]);
 
   const [rootId, setRootId] = useState<string | null>(null);
-  // "+" on a section: add one after it, a repeat of a section or new music modelled on one
+  // "+" on a line between sections: add one there (after -1 is the start), a repeat of a section
+  // or new music modelled on one
   const [adding, setAdding] = useState<{ after: number; from: number; fresh: boolean } | null>(null);
+  const [removing, setRemoving] = useState<number | null>(null); // "−" on a section asks first
+  const [orderSlot, setOrderSlot] = useState<HTMLDivElement | null>(null);
   const [start, setStart] = useState(1);
   const [end, setEnd] = useState(Math.min(8, Math.max(planTotal, 1)));
   const [anchor, setAnchor] = useState<number | null>(null);
@@ -155,15 +166,11 @@ export default function Studio(p: Props) {
   const [copyFrom, setCopyFrom] = useState(1);
   const [note, setNote] = useState<string | null>(null);
   const [instrument, setInstrument] = useState("strings_section");
-  const [leadFile, setLeadFile] = useState("");
-  const [leadBar, setLeadBar] = useState(1);
-  const [leadDb, setLeadDb] = useState(0);
   const [sw, setSw] = useState<{ bar: number; subgenre: string; bpm: string; key_root: string; key_colour: string; notes: string }>({
     bar: 1, subgenre: "", bpm: "", key_root: "", key_colour: "", notes: "",
   });
   const [moveFrom, setMoveFrom] = useState<VocalLane>("adlibs");
   const [moveTo, setMoveTo] = useState<VocalLane>("vocalisms");
-  const fileRef = useRef<HTMLInputElement>(null);
   // the song player pinned to the bottom of the screen: it plays the version being edited
   const audioRef = useRef<HTMLAudioElement>(null);
   const gridRef = useRef<HTMLDivElement>(null);
@@ -369,18 +376,6 @@ export default function Studio(p: Props) {
           : "Apply";
   const vocalLanes = meta.vocals.layers.filter((l) => base.lanes?.[l.id] || lanes.includes(l.id as AnyLane));
   const extraLanes = Object.keys(base.lanes ?? {}).filter((k) => k === "sample" || k.startsWith("inst_"));
-  const leadAssets = p.assets.filter((a) => a.kind === "vocal");
-  const placeLead = async () => {
-    if (!leadFile) return;
-    setNote(null);
-    try {
-      const s = await api.ownLead(p.songId, base.id, { asset: leadFile, start_bar: leadBar, gain_db: leadDb });
-      p.onSong(s.takes);
-      setNote("Placed your lead. Add ad-libs and vocalisms around it with the presets above.");
-    } catch (e) {
-      p.onError(e);
-    }
-  };
   const doSwitch = async () => {
     setNote(null);
     try {
@@ -493,18 +488,21 @@ export default function Studio(p: Props) {
   const reorder = async (order: number[], fresh: number[], done: string) => {
     setNote(null);
     try {
-      const s = await api.rearrange(p.songId, base.id, { order, smooth: true, fresh });
+      const s = await api.rearrange(p.songId, base.id, { order, smooth: !p.imported, fresh });
       p.onSong(s.takes);
       setNote(done);
     } catch (e) {
       p.onError(e);
     }
   };
-  const removeSection = async (i: number) => {
+  const sectionWhat = (i: number) => {
     const s = arrangement.sections[i];
     const first = arrangement.sections.slice(0, i).reduce((n, x) => n + x.bars, 1);
-    const what = `${sectionLabel(s, meta)}, bars ${first}–${first + s.bars - 1}`;
-    if (!window.confirm(`Remove the ${what}? The song gets ${s.bars} bars shorter and the join is smoothed.`)) return;
+    return `${sectionLabel(s, meta)}, bars ${first}–${first + s.bars - 1}`;
+  };
+  const removeSection = async (i: number) => {
+    setRemoving(null);
+    const what = sectionWhat(i);
     const order = arrangement.sections.map((_x, k) => k).filter((k) => k !== i);
     await reorder(order, [], `Removing the ${what}.`);
   };
@@ -523,6 +521,7 @@ export default function Studio(p: Props) {
     );
   };
   const addedBars = adding ? arrangement.sections[adding.from]?.bars ?? 0 : 0;
+  const addedWhere = !adding ? "" : adding.after < 0 ? "at the start" : `after the ${sectionLabel(arrangement.sections[adding.after], meta)}`;
 
   const undo = () => {
     if (!base.edit) return;
@@ -576,6 +575,8 @@ export default function Studio(p: Props) {
                   <strong>{t.edit?.label}</strong>, {spanText(t)}:{" "}
                   {t.edit?.kind === "rearrange"
                     ? `smoothing the joins… ${t.edit.steps_done ?? 0}/${t.edit.steps_total ?? "?"}`
+                    : t.edit?.kind === "import_vocals"
+                    ? "bringing in the vocals…"
                     : t.status === "queued"
                     ? "waiting…"
                     : t.status === "processing"
@@ -598,31 +599,6 @@ export default function Studio(p: Props) {
         ))}
       </section>
 
-      <SectionsPanel
-        meta={meta}
-        sections={arrangement.sections}
-        busy={p.busy}
-        onSave={async (sections) => {
-          setNote(null);
-          try {
-            const s = await api.setSections(p.songId, base.id, sections);
-            p.onSong(s.takes);
-          } catch (e) {
-            p.onError(e);
-          }
-        }}
-        onRearrange={async (order, smooth) => {
-          setNote(null);
-          try {
-            const s = await api.rearrange(p.songId, base.id, { order, smooth });
-            p.onSong(s.takes);
-            setNote(smooth ? "Rebuilding the song in the new order, then smoothing each join." : "Rebuilt the song in the new order.");
-          } catch (e) {
-            p.onError(e);
-          }
-        }}
-      />
-
       <section className="panel">
         <div className="row-head">
           <Head title="Select bars" info={HELP.selectBars} />
@@ -639,7 +615,7 @@ export default function Studio(p: Props) {
           />
         </div>
         <div className="gridwrap" ref={gridRef}>
-          <div className="grid" style={{ width: total * BAR_W + 86 }}>
+          <div className="grid" style={{ width: total * BAR_W + 86 + 12 }}>
             <div className="g-row g-ruler">
               <span className="g-label">Play from</span>
               <div className="g-cells" style={{ width: total * BAR_W }}>
@@ -663,46 +639,38 @@ export default function Studio(p: Props) {
               </div>
             </div>
             <div className="g-row g-sections">
-              <span className="g-label" />
-              {(() => {
-                let b = 1;
-                return arrangement.sections.map((s, i) => {
-                  const first = b;
-                  b += s.bars;
-                  return (
-                    <div key={`${s.id}-${i}`} className={`g-sec-wrap k-${s.kind}`} style={{ width: s.bars * BAR_W }}>
-                      <button
-                        type="button"
-                        className={`g-sec k-${s.kind}`}
-                        onClick={() => pick(first)}
-                        aria-label={`Select ${s.kind}, bars ${first} to ${first + s.bars - 1}`}
-                      >
-                        {sectionLabel(s, meta)} · {first}
-                      </button>
-                      <button
-                        type="button"
-                        className="g-sec-tool"
-                        aria-label={`Add a section after ${sectionLabel(s, meta)} at bar ${first}`}
-                        title="Add a section after this one"
-                        disabled={p.busy}
-                        onClick={() => setAdding({ after: i, from: i, fresh: true })}
-                      >
-                        +
-                      </button>
-                      <button
-                        type="button"
-                        className="g-sec-tool"
-                        aria-label={`Remove ${sectionLabel(s, meta)} at bar ${first}`}
-                        title="Remove this section"
-                        disabled={p.busy || arrangement.sections.length < 2}
-                        onClick={() => void removeSection(i)}
-                      >
-                        −
-                      </button>
-                    </div>
-                  );
-                });
-              })()}
+              <span className="g-label">Sections</span>
+              <SectionStrip
+                meta={meta}
+                sections={arrangement.sections}
+                barW={BAR_W}
+                busy={p.busy}
+                smoothByDefault={!p.imported}
+                orderSlot={orderSlot}
+                onPick={pick}
+                onSaveMap={async (sections) => {
+                  setNote(null);
+                  try {
+                    const s = await api.setSections(p.songId, base.id, sections);
+                    p.onSong(s.takes);
+                  } catch (e) {
+                    p.onError(e);
+                    throw e;
+                  }
+                }}
+                onRearrange={async (order, smooth) => {
+                  setNote(null);
+                  try {
+                    const s = await api.rearrange(p.songId, base.id, { order, smooth });
+                    p.onSong(s.takes);
+                    setNote(smooth ? "Rebuilding the song in the new order, then smoothing each join." : "Rebuilt the song in the new order.");
+                  } catch (e) {
+                    p.onError(e);
+                  }
+                }}
+                onAdd={(after) => setAdding({ after, from: Math.max(0, after), fresh: true })}
+                onRemove={setRemoving}
+              />
             </div>
             {[
               ...meta.arrangement.lanes,
@@ -728,6 +696,7 @@ export default function Studio(p: Props) {
             ))}
           </div>
         </div>
+        <div ref={setOrderSlot} />
         <div className="row">
           <Field label="From bar" info={HELP.fromBar}>
             <input type="number" aria-label="From bar" min={1} max={total} value={start} onChange={(e) => { setStart(Math.max(1, Math.min(total, Number(e.target.value) || 1))); setAnchor(null); }} />
@@ -740,7 +709,7 @@ export default function Studio(p: Props) {
         {adding && (
           <div className="add-section" role="group" aria-label="Add a section">
             <p className="small">
-              <strong>Add a section after the {sectionLabel(arrangement.sections[adding.after], meta)}</strong>: the song gets {addedBars} bars
+              <strong>Add a section {addedWhere}</strong>: the song gets {addedBars} bars
               longer ({total} → {total + addedBars}).
             </p>
             <div className="row">
@@ -891,48 +860,18 @@ export default function Studio(p: Props) {
         onError={p.onError}
       />
 
-      <section className="panel">
-        <Head title="Your own lead" info={HELP.ownLead} />
-        <p className="muted small">
-          Upload a lead you recorded and place it on the bar grid. Then add ad-libs and vocalisms around it with the presets above.
-        </p>
-        <div className="row">
-          <select aria-label="Lead file" value={leadFile} onChange={(e) => setLeadFile(e.target.value)}>
-            <option value="">Choose a file…</option>
-            {leadAssets.map((a) => (
-              <option key={a.name} value={a.name}>
-                {a.name} ({a.duration_s.toFixed(1)} s)
-              </option>
-            ))}
-          </select>
-          <button type="button" onClick={() => fileRef.current?.click()}>
-            Upload…
-          </button>
-          <input
-            ref={fileRef}
-            type="file"
-            accept="audio/*,.wav,.flac,.mp3,.ogg"
-            hidden
-            aria-label="Upload a lead"
-            onChange={(e) => {
-              const f = e.target.files?.[0];
-              e.target.value = "";
-              if (f) void p.onUpload(f);
-            }}
-          />
-        </div>
-        <div className="row">
-          <Field label="Starts on bar" info={HELP.leadBar}>
-            <input type="number" aria-label="Lead starts on bar" min={1} max={total} value={leadBar} onChange={(e) => setLeadBar(Math.max(1, Math.min(total, Number(e.target.value) || 1)))} />
-          </Field>
-          <Field label="Level" info={HELP.leadLevel} hint={`${leadDb} dB`}>
-            <input type="range" aria-label="Lead level" min={-24} max={12} value={leadDb} onChange={(e) => setLeadDb(Number(e.target.value))} />
-          </Field>
-        </div>
-        <button type="button" disabled={!leadFile || p.busy} onClick={() => void placeLead()}>
-          Place the lead
-        </button>
-      </section>
+      <BringInVocals
+        songId={p.songId}
+        meta={meta}
+        base={base}
+        total={total}
+        assets={p.assets}
+        busy={p.busy}
+        working={pending.some((t) => t.status !== "failed")}
+        onUpload={p.onUpload}
+        onSong={p.onSong}
+        onError={p.onError}
+      />
 
       <section className="panel">
         <Head title="Beat switch" info={HELP.beatSwitch} />
@@ -1015,6 +954,21 @@ export default function Studio(p: Props) {
         </section>
       )}
 
+      {removing !== null && arrangement.sections[removing] && (
+        <Confirm
+          title="Remove this section?"
+          yes="Remove"
+          onYes={() => void removeSection(removing)}
+          onNo={() => setRemoving(null)}
+        >
+          <p>
+            The <strong>{sectionWhat(removing)}</strong> comes out of the song, which gets {arrangement.sections[removing].bars} bars
+            shorter ({total} → {total - arrangement.sections[removing].bars}).{" "}
+            {p.imported ? "The two sides are joined with a short crossfade." : "The join is smoothed."}
+          </p>
+          <p className="muted">Undo under Song brings it back.</p>
+        </Confirm>
+      )}
       <div className="transport" role="group" aria-label="Song player">
         <audio
           ref={audioRef}

@@ -602,7 +602,7 @@ class StudioService:
         edit = {**(take.edit or {}), **extra.pop("edit", {})}
         fields = {
             "file": f"audio/{mix_path.name}", "lanes": files, "duration_s": len(mix) / sr,
-            "edit": edit, "analysis": extra,
+            "edit": edit or None, "analysis": extra,
         }  # fmt: skip
         self.base._mark(song_id, take.id, status="processing", **fields)
 

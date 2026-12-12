@@ -126,7 +126,7 @@ def estimate_grid(mono: np.ndarray, sr: int, target_bpm: float) -> GridInfo:
     return info
 
 
-def _stretch(x: np.ndarray, sr: int, factor: float, notes: list[str]) -> np.ndarray:
+def stretch(x: np.ndarray, sr: int, factor: float, notes: list[str]) -> np.ndarray:
     """Change tempo by `factor` (above 1 is faster) keeping pitch, with ffmpeg if present."""
     ffmpeg = shutil.which("ffmpeg")
     if ffmpeg:
@@ -160,7 +160,7 @@ def conform(
         x = x[start:] if start < len(x) else x
         factor = info.target_bpm / info.est_bpm
         if abs(factor - 1.0) > 0.0015:
-            x = _stretch(x, sr, factor, info.notes)
+            x = stretch(x, sr, factor, info.notes)
             info.stretch = factor
     else:
         info.notes.append("no steady tempo found: only the length was fixed, events may be off")

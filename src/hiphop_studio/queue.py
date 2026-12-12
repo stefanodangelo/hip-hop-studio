@@ -88,6 +88,9 @@ class JobQueue:
         self._queue.put(record.id)
         return record.id
 
+    def engine(self, backend: str) -> Engine | None:
+        return self._engines.get(backend)
+
     def get(self, job_id: str) -> JobRecord | None:
         with self._lock:
             return self._records.get(job_id)

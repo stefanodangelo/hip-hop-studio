@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import shutil
+import subprocess
 import sys
 from dataclasses import replace
 from datetime import datetime
@@ -53,6 +54,12 @@ def cmd_doctor(s: Settings) -> int:
         f"HHS_ACESTEP_ROOT = {s.acestep_root}",
     )
 
+    if s.separator_python is None:
+        print("      HHS_SEPARATOR_PYTHON unset: vocals are isolated with ACE-Step extract")
+    else:
+        found = s.separator_python.is_file() and _has_separator(s.separator_python)
+        line(found, f"separator: {s.separator_python} with audio-separator, {s.separator_model}")
+
     comfy_up = _is_up(f"{s.comfy_url}/system_stats")
     print(
         f"      ComfyUI at {s.comfy_url}: {'running' if comfy_up else 'not running (spike can start it)'}"
@@ -83,6 +90,13 @@ def cmd_doctor(s: Settings) -> int:
     if not s.acestep_base_model:
         print("      HHS_ACESTEP_BASE_MODEL unset: extract/lego/complete need the base model")
     return 1 if problems else 0
+
+
+def _has_separator(python: Path) -> bool:
+    done = subprocess.run(  # noqa: S603
+        [str(python), "-c", "import audio_separator"], capture_output=True, check=False
+    )
+    return done.returncode == 0
 
 
 def _is_up(url: str) -> bool:

@@ -98,6 +98,8 @@ class Song(BaseModel):
     created_at: str = Field(default_factory=now)
     updated_at: str = Field(default_factory=now)
     brief: Brief = Field(default_factory=Brief)
+    source: Literal["brief", "import"] = "brief"  # "import": started from an audio file
+    import_file: str | None = None  # the asset an imported song was made from
     arrangement: Arrangement = Field(default_factory=default_arrangement)
     takes: list[Take] = Field(default_factory=list)
     next_take_number: int = 1

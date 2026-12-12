@@ -5,6 +5,7 @@ import ArrangementEditor from "./Arrangement";
 import BriefForm from "./BriefForm";
 import { Head, Info } from "./controls";
 import { HELP } from "./help";
+import { ImportGrid, ImportPick } from "./ImportSong";
 import Studio from "./Studio";
 import SampleTab from "./SampleTab";
 import Stepper, { type StepState } from "./Stepper";
@@ -38,7 +39,9 @@ export default function App() {
   const [save, setSave] = useState<SaveState>("saved");
   const [error, setError] = useState<string | null>(null);
   const [hideDiscarded, setHideDiscarded] = useState(true);
-  const [pane, setPane] = useState<null | "pick" | "brief">(null);
+  const [pane, setPane] = useState<null | "pick" | "brief" | "import">(null);
+  // the uploaded file whose grid is being checked, in the import pane
+  const [importing, setImporting] = useState<{ id: string; file: string } | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const [arr, setArr] = useState<Arrangement | null>(null);
   const [assets, setAssets] = useState<Asset[]>([]);
@@ -72,7 +75,8 @@ export default function App() {
         setSavedVersion(versionOf(s.arrangement));
         setPlayhead(null);
         const started = s.brief.sample.mode !== "none" || s.takes.some((t) => t.status === "ok");
-        setView(started ? "arrange" : "takes");
+        const imported = s.source === "import" && s.takes.some((t) => t.kind === "song" && t.status === "ok");
+        setView(imported ? "edit" : started ? "arrange" : "takes");
         window.scrollTo({ top: 0 });
         api.assets(id).then(setAssets, () => setAssets([]));
         arrDirty.current = false;
@@ -139,13 +143,15 @@ export default function App() {
     arrTimer.current = window.setTimeout(() => void flushArr().catch(() => undefined), 600);
   };
 
-  const upload = async (file: File, kind: "tag" | "vocal" | "sample" = "tag") => {
-    if (!song) return;
+  const upload = async (file: File, kind: Asset["kind"] = "tag") => {
+    if (!song) return undefined;
     try {
-      await api.uploadAsset(song.id, file, kind);
+      const made = await api.uploadAsset(song.id, file, kind);
       setAssets(await api.assets(song.id));
+      return made;
     } catch (e) {
       fail(e);
+      return undefined;
     }
   };
 
@@ -199,6 +205,19 @@ export default function App() {
     }, 1500);
     return () => window.clearInterval(t);
   }, [active, song, fail, refreshList]);
+
+  // an import that finishes brings a tempo, sections and a vocal plan with it: open the song afresh,
+  // which lands on Edit
+  const importStatus = [...takes].reverse().find((t) => t.engine === "import")?.status;
+  const awaited = useRef<string | null>(null);
+  useEffect(() => {
+    if (!song) return;
+    if (importStatus === "processing") awaited.current = song.id;
+    else if (importStatus === "ok" && awaited.current === song.id) {
+      awaited.current = null;
+      void open(song.id);
+    }
+  }, [importStatus, song, open]);
 
   const generate = async () => {
     if (!song || !brief) return;
@@ -303,6 +322,9 @@ export default function App() {
   const hasSketch = takes.some((t) => t.kind !== "song" && t.status === "ok");
   const hasSong = takes.some((t) => t.kind === "song" && t.status === "ok");
   const takesDone = hasSketch || hasSong || sampleMode;
+  const imported = song?.source === "import";
+  const importBusy = importStatus === "processing";
+  const importError = [...takes].reverse().find((t) => t.engine === "import" && t.status === "failed")?.error;
   const states: StepState[] = [
     "done",
     takesDone ? "done" : "next",
@@ -334,6 +356,7 @@ export default function App() {
   const closePane = () => setPane(null);
   const openNew = () => {
     setMenuOpen(false);
+    setImporting(null);
     void Promise.all([flush(), flushArr()]).then(() => setPane("pick"), () => undefined);
   };
 
@@ -410,7 +433,7 @@ export default function App() {
       >
         <div className="pane-head">
           <div className="head">
-            <h2>{pane === "pick" ? "New beat" : `Brief: ${song?.title ?? ""}`}</h2>
+            <h2>{pane === "pick" ? "New beat" : pane === "import" ? "Import a song" : `Brief: ${song?.title ?? ""}`}</h2>
             <Info about="this pane" text={HELP.pane} />
           </div>
           <button type="button" className="link" onClick={closePane} aria-label="Close">
@@ -418,7 +441,33 @@ export default function App() {
           </button>
         </div>
         <div className="pane-body">
-          {pane === "pick" || !song || !brief ? (
+          {pane === "import" ? (
+            importing ? (
+              <ImportGrid
+                key={importing.file}
+                meta={meta}
+                songId={importing.id}
+                file={importing.file}
+                onStarted={(s) => {
+                  setTakes(s.takes);
+                  setImporting(null);
+                  closePane();
+                  show("takes");
+                }}
+                onError={fail}
+              />
+            ) : (
+              <ImportPick
+                meta={meta}
+                onCreated={async (s, file) => {
+                  await refreshList();
+                  await open(s.id);
+                  setImporting({ id: s.id, file });
+                }}
+                onError={fail}
+              />
+            )
+          ) : pane === "pick" || !song || !brief ? (
             <>
               <p className="muted">Pick a subgenre to start. Everything else has a sensible default and can be changed next.</p>
               <div className="chips newpick">
@@ -428,11 +477,21 @@ export default function App() {
                   </button>
                 ))}
               </div>
+              <p className="muted">Already have the song? Start from the audio and go straight to Edit.</p>
+              <button
+                type="button"
+                onClick={() => {
+                  setImporting(null);
+                  setPane("import");
+                }}
+              >
+                Import a song
+              </button>
             </>
           ) : (
             <>
               <BriefForm brief={brief} meta={meta} onChange={edit} />
-              {meta.features.sample && (
+              {meta.features.sample && !imported && (
                 <details className="pane-sample" open={sampleMode}>
                   <summary>Build around a sample (optional)</summary>
                   <SampleTab
@@ -442,7 +501,7 @@ export default function App() {
                       setBrief(b);
                       latest.current = { id: song.id, brief: b };
                     }}
-                    onUpload={(f) => upload(f, "sample")}
+                    onUpload={async (f) => void (await upload(f, "sample"))}
                     onError={fail}
                   />
                 </details>
@@ -458,7 +517,12 @@ export default function App() {
             </>
           )}
         </div>
-        {pane === "brief" && song && brief && (
+        {pane === "brief" && imported && (
+          <div className="pane-foot">
+            <p className="muted small">This song was imported. The brief only words the new parts the engine makes in it.</p>
+          </div>
+        )}
+        {pane === "brief" && song && brief && !imported && (
           <div className="pane-foot">
             {sampleMode ? (
               <button
@@ -520,12 +584,12 @@ export default function App() {
             {shownView === "takes" && (
               <section className="step" id="step-takes" aria-label="Takes">
                 <div className="step-head">
-                  <Head title="Takes" info={HELP.takeList} />
+                  <Head title="Takes" info={imported ? HELP.importSong : HELP.takeList} />
                   <span className="spacer" />
                   <button type="button" onClick={() => setPane("brief")}>
                     Edit brief
                   </button>
-                  {!sampleMode && (
+                  {!sampleMode && !imported && (
                     <button type="button" className="primary" onClick={() => void generate()} disabled={active}>
                       {active ? "Making…" : hasSketch ? `Make ${brief.takes} more` : `Make ${brief.takes} take${brief.takes > 1 ? "s" : ""}`}
                     </button>
@@ -535,7 +599,33 @@ export default function App() {
                   </label>
                 </div>
                 {sampleMode && <p className="muted">A sample builds whole songs. Go straight to Arrange and press Make song.</p>}
-                {!sampleMode && shown.length === 0 && <p className="muted">No takes yet. Press “Make” to hear the first ones.</p>}
+                {imported && (
+                  <div className="panel">
+                    <p>
+                      Imported from <strong>{song.import_file}</strong>.
+                    </p>
+                    {importBusy && (
+                      <>
+                        <p className="muted small">Fitting it to the grid and separating the vocals. A whole song can take a few minutes.</p>
+                        <div className="bar" aria-hidden />
+                      </>
+                    )}
+                    {importError && !importBusy && !hasSong && <p className="error">{importError}</p>}
+                    {!importBusy && !hasSong && song.import_file && (
+                      <button
+                        type="button"
+                        className="primary"
+                        onClick={() => {
+                          setImporting({ id: song.id, file: song.import_file as string });
+                          setPane("import");
+                        }}
+                      >
+                        Check the grid and import
+                      </button>
+                    )}
+                  </div>
+                )}
+                {!imported && !sampleMode && shown.length === 0 && <p className="muted">No takes yet. Press “Make” to hear the first ones.</p>}
                 {shown.map((t) => (
                   <TakeCard
                     key={t.id}
@@ -546,7 +636,7 @@ export default function App() {
                     onDelete={() => void mutate(api.deleteTake(song.id, t.id))}
                   />
                 ))}
-                {takesDone && next("arrange", "Next: Arrange")}
+                {imported ? hasSong && next("edit", "Next: Edit") : takesDone && next("arrange", "Next: Arrange")}
               </section>
             )}
 
@@ -555,7 +645,9 @@ export default function App() {
                 <div className="step-head">
                   <Head title="Arrange" info={HELP.arrange} />
                 </div>
-                {!arr ? (
+                {importBusy ? (
+                  <p className="locked muted">The song is still being imported; its sections arrive when it is done.</p>
+                ) : !arr ? (
                   <p className="locked muted">Loading the arrangement…</p>
                 ) : (
                   <>
@@ -575,7 +667,7 @@ export default function App() {
                       bpm={brief.bpm}
                       playheadBar={playhead}
                       onChange={editArr}
-                      onUpload={(f) => upload(f, "tag")}
+                      onUpload={async (f) => void (await upload(f, "tag"))}
                     />
                     <VocalPlan
                       arrangement={arr}
@@ -627,7 +719,8 @@ export default function App() {
                     version={savedVersion}
                     busy={active}
                     assets={assets}
-                    onUpload={(f) => upload(f, "vocal")}
+                    onUpload={(f) => upload(f, "song")}
+                    imported={imported}
                     onSong={setTakes}
                     onArrangement={editArr}
                     onRate={(id, r) => void mutate(api.rate(song.id, id, r))}

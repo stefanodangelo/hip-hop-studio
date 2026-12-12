@@ -115,12 +115,55 @@ export type ArrEvent = {
 
 export type Arrangement = { sections: Section[]; events: ArrEvent[]; levels: Partial<Record<AnyLane, number>> };
 
-export type Asset = { name: string; duration_s: number; kind: "tag" | "vocal" | "sample" };
+export type Asset = { name: string; duration_s: number; kind: "tag" | "vocal" | "sample" | "song" };
+
+export type ImportAnalysis = {
+  bpm: number;
+  bpm_confidence: number;
+  first_beat_s: number;
+  key: string;
+  key_confidence: number;
+  duration_s: number;
+  bars: number;
+  notes: string[];
+};
+
+export type VocalAnalysis = {
+  status: "vocals" | "on_beat" | "layout" | "tempo" | "other";
+  message: string;
+  match_pct: number | null;
+  from_bar: number | null;
+  file_bpm: number;
+  first_beat_s: number;
+  dst_bar: number;
+  file_bars: number;
+  key: string | null;
+  song_key: string;
+  semitones: number;
+  song_bpm: number;
+};
+
+export type VocalImportBody = {
+  asset: string;
+  mode: "song" | "vocals";
+  lane: string;
+  first_beat_s: number;
+  file_bpm: number;
+  src_bar: number;
+  dst_bar: number;
+  src_from: number | null;
+  src_to: number | null;
+  nudge_ms: number;
+  gain_db: number;
+  pitch: number;
+  replace: boolean;
+};
 
 export type TakeSection = { id: string; kind: string; bars: number; name: string };
 
 export type TakeEdit = {
-  kind: "repaint" | "copy" | "vocal" | "clear" | "own_lead" | "instrument" | "move" | "beat_switch" | "rearrange";
+  kind: "repaint" | "copy" | "vocal" | "clear" | "own_lead" | "instrument" | "move" | "beat_switch" | "rearrange" | "import_vocals";
+  notes?: string[];
   switch?: { subgenre: string; bpm: number; key: string; feel: string };
   joins?: number[]; // rearrange: the first bar of each section that follows a new one
   smooth?: boolean; // rearrange: the engine repaints the bars around each join
@@ -179,6 +222,9 @@ export type Song = {
   title: string;
   updated_at: string;
   brief: Brief;
+  /** "import": the song was started from an audio file. */
+  source: "brief" | "import";
+  import_file: string | null;
   arrangement: Arrangement;
   takes: Take[];
 };
@@ -207,6 +253,8 @@ export type Meta = {
   options: Record<"feel" | "key_colour" | "backbeat" | "hats" | "bass808", Opt[]>;
   key_roots: string[];
   presets: Record<string, Brief>;
+  /** How vocals are isolated: a dedicated model, ACE-Step extract, or not at all. */
+  separation: { ready: boolean; method: "roformer" | "extract" | "none"; model: string; why: string };
   export_formats: string[];
   sample: {
     available: boolean;
@@ -249,6 +297,7 @@ export type Meta = {
     context_bars: number;
   };
   arrangement: {
+    max_total_bars: number;
     events: { id: EventType; label: string; lanes: Lane[]; release: string; help: string; supported: boolean }[];
     section_kinds: Opt[];
     lanes: { id: Lane; label: string }[];

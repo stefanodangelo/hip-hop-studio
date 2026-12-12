@@ -65,7 +65,7 @@ def lane_label(name: str) -> str:
     return inst.label if inst else name
 
 
-MAX_TOTAL_BARS = 128
+MAX_TOTAL_BARS = 256  # a 4-minute song at 160 BPM is 160 bars
 BEATS_PER_BAR = 4
 
 # What each event does, which lanes it touches, and the release that ships it.

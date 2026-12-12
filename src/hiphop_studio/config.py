@@ -76,6 +76,13 @@ class Settings:
     )
     acestep_lead_track: str = "vocals"
     acestep_backing_track: str = "backing_vocals"
+    # Vocal separator: a venv of its own with the audio-separator package (and PyTorch)
+    separator_python: Path | None = None
+    separator_model: str = "model_bs_roformer_ep_317_sdr_12.9755.ckpt"
+    separator_model_dir: Path | None = (
+        None  # where models are downloaded (default: data_dir/models)
+    )
+    separator_device: str = "auto"  # "auto" (GPU when PyTorch sees one) or "cpu"
     # App
     engine: str = "acestep-api"  # backend used for beat sketches: "acestep-api" or "comfyui"
     data_dir: Path = REPO_ROOT / "data"
@@ -152,6 +159,10 @@ class Settings:
             vocal_path=get("VOCAL_PATH") or d.vocal_path,
             acestep_lead_track=get("ACESTEP_LEAD_TRACK") or d.acestep_lead_track,
             acestep_backing_track=get("ACESTEP_BACKING_TRACK") or d.acestep_backing_track,
+            separator_python=_path(get("SEPARATOR_PYTHON")),
+            separator_model=get("SEPARATOR_MODEL") or d.separator_model,
+            separator_model_dir=_path(get("SEPARATOR_MODEL_DIR")),
+            separator_device=(get("SEPARATOR_DEVICE") or d.separator_device).lower(),
             engine=get("ENGINE") or d.engine,
             data_dir=_path(get("DATA_DIR")) or d.data_dir,
             workflows_dir=_path(get("WORKFLOWS_DIR")) or d.workflows_dir,

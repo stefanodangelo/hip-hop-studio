@@ -139,9 +139,7 @@ def test_song_is_found_by_id_title_or_current(client):
 def test_patch_brief_changes_some_fields_and_keeps_the_rest(client):
     sid = client.create_song("x", "trap")["id"]
     before = client.song(sid)["brief"]
-    after = ops.patch_brief(client, sid, {"swing": 20, "instruments": ["piano", "cello"]})[
-        "brief"
-    ]
+    after = ops.patch_brief(client, sid, {"swing": 20, "instruments": ["piano", "cello"]})["brief"]
     assert after["swing"] == 20 and after["instruments"] == ["piano", "cello"]
     assert after["lead"] == "piano" and after["bpm"] == before["bpm"]
     after = ops.patch_brief(client, sid, {"instruments": ["cello"]})["brief"]

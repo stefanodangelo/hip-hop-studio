@@ -20,13 +20,21 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+# `hhs-mcp`: lets Claude Code work on your songs. Pillow draws the overview picture of a take.
+mcp = [
+    "mcp>=2.3,<3",
+    "pillow>=10.1",
+]
 dev = [
     "pytest>=8",
     "ruff>=0.5",
+    "mcp>=2.3,<3",
+    "pillow>=10.1",
 ]
 
 [project.scripts]
 hhs = "hiphop_studio.cli:main"
+hhs-mcp = "hiphop_studio.mcp_server:main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/hiphop_studio"]

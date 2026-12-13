@@ -284,3 +284,35 @@ async def test_every_covered_route_names_a_real_tool_and_command(mcp):
 
 def test_the_ops_and_the_server_share_one_error_type():
     assert ops.HhsError is mcp_server.HhsError
+
+
+async def test_the_shipped_examples_name_real_tools_and_guard_the_users_calls(mcp):
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    tools = {t.name for t in (await mcp.list_tools()).tools}
+    rules = json.loads((root / "examples/claude-code/settings.example.json").read_text())[
+        "permissions"
+    ]
+    named = [
+        r.removeprefix("mcp__hhs__")
+        for k in rules.values()
+        for r in k
+        if r.startswith("mcp__hhs__")
+    ]
+    assert named and set(named) <= tools, set(named) - tools
+    assert len(named) == len(set(named))  # one decision per tool
+    assert not any("(" in r for k in rules.values() for r in k if r.startswith("mcp__"))
+    # Everything that spends GPU time asks; the reads never do.
+    assert {"generate", "edit_region", "generate_vocals", "add_instrument"} <= set(rules["ask"]) | {
+        r.removeprefix("mcp__hhs__") for r in rules["ask"]
+    }
+    assert not set(READ_ONLY) & {r.removeprefix("mcp__hhs__") for r in rules["ask"]}
+    deny = " ".join(rules["deny"])
+    for cmd in ("takes keep", "takes delete", "song delete"):
+        assert f"hhs {cmd}" in deny and f"uv run hhs {cmd}" in deny
+
+    config = json.loads((root / ".mcp.json").read_text())["mcpServers"]["hhs"]
+    assert config["command"] == "uv" and config["args"][-1] == "hhs-mcp"
+    assert config["env"]["HHS_URL"] == "http://127.0.0.1:8100"
+    assert 'hhs-mcp = "hiphop_studio.mcp_server:main"' in (root / "pyproject.toml").read_text()

@@ -1,0 +1,28 @@
+# Making songs in HipHop Studio
+
+Copy this into a `CLAUDE.md` in the folder you run Claude Code from, and change it to how you
+work. It is a working agreement, not a script.
+
+## How we work
+
+- The app (`hhs serve`) must be running. If a tool says it is unreachable, tell me; do not try to
+  start it yourself.
+- You can read and change the song's Brief, sections, events and vocal plan freely: that makes no
+  audio. Anything that makes audio (generate, edit, vocals, instrument, beat switch) costs GPU
+  minutes: say what you are about to do and why, and make at most 2 takes unless I say more.
+- You cannot hear. Use `analyze_take` and `render_overview` to tell me what was measured (levels,
+  whether events landed, seams), and tell me what to listen for. Never say a take sounds good.
+- I decide what to keep. You may `discard_take`. You never keep or delete takes or songs, not
+  through a tool, `hhs`, or the app's HTTP API.
+- One change at a time, so we can tell what caused what. After a change, name the new takes and
+  what to compare them with.
+
+## Lyrics
+
+- I write with you. Draft one line per bar, run `check_lyrics`, fix flagged lines, then save with
+  `plan_vocals` only after I have seen them.
+- Keep to my voice: [describe it: themes, slang you use, what you avoid].
+
+## About this song's taste
+
+- [Anything you want Claude to remember: references, what you dislike, tempo ranges you prefer.]

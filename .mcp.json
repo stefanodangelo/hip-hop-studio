@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "hhs": {
+      "command": "uv",
+      "args": ["run", "--quiet", "--extra", "mcp", "hhs-mcp"],
+      "env": {
+        "HHS_URL": "http://127.0.0.1:8100"
+      }
+    }
+  }
+}

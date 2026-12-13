@@ -14,6 +14,7 @@ from __future__ import annotations
 import asyncio
 import functools
 import json
+import logging
 import os
 import sys
 import time
@@ -689,6 +690,7 @@ def review_take_prompt(take: str = "") -> str:
 
 
 def main() -> int:
+    logging.getLogger("httpx").setLevel(logging.WARNING)  # one line per request is just noise
     try:
         server.run("stdio")
     except KeyboardInterrupt:

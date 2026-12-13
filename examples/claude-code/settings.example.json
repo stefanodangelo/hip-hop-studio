@@ -1,0 +1,51 @@
+{
+  "permissions": {
+    "allow": [
+      "mcp__hhs__status",
+      "mcp__hhs__options",
+      "mcp__hhs__list_songs",
+      "mcp__hhs__get_song",
+      "mcp__hhs__analyze_take",
+      "mcp__hhs__render_overview",
+      "mcp__hhs__check_lyrics",
+      "mcp__hhs__preview_prompt",
+      "mcp__hhs__wait_for_takes",
+      "mcp__hhs__create_song",
+      "mcp__hhs__use_song",
+      "mcp__hhs__rename_song",
+      "mcp__hhs__set_brief",
+      "mcp__hhs__apply_template",
+      "mcp__hhs__set_sections",
+      "mcp__hhs__add_event",
+      "mcp__hhs__remove_event",
+      "mcp__hhs__set_level",
+      "mcp__hhs__plan_vocals",
+      "mcp__hhs__copy_section",
+      "mcp__hhs__clear_vocals",
+      "mcp__hhs__rate_take",
+      "Bash(hhs status *)",
+      "Bash(hhs song list *)",
+      "Bash(hhs song show *)",
+      "Bash(hhs takes list *)",
+      "Bash(hhs lyrics *)",
+      "Bash(hhs analyze *)"
+    ],
+    "ask": [
+      "mcp__hhs__generate",
+      "mcp__hhs__edit_region",
+      "mcp__hhs__beat_switch",
+      "mcp__hhs__generate_vocals",
+      "mcp__hhs__add_instrument",
+      "mcp__hhs__sample",
+      "mcp__hhs__export_take"
+    ],
+    "deny": [
+      "Bash(hhs takes keep *)",
+      "Bash(uv run hhs takes keep *)",
+      "Bash(hhs takes delete *)",
+      "Bash(uv run hhs takes delete *)",
+      "Bash(hhs song delete *)",
+      "Bash(uv run hhs song delete *)"
+    ]
+  }
+}

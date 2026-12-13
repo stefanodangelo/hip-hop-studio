@@ -42,6 +42,62 @@ hhs serve                             # open http://localhost:8100
 hhs serve --lan                       # also listen on your Wi-Fi: prints a link for the phone
 ```
 
+## Claude Code: the CLI and the MCP
+
+Claude Code can work on your songs through the running app, the same way the web page does.
+Nothing here touches a song folder or an engine: the app stays the only writer, so what Claude
+does shows up in your browser, and what you do in the browser is what Claude sees next.
+
+```
+uv sync --extra mcp          # the MCP SDK and Pillow (already in the dev extra)
+hhs serve                    # the app must be running
+```
+
+**The MCP server.** The repo's `.mcp.json` registers it as `hhs`. Open the repo in VS Code with
+Claude Code and approve the server once when it asks; `/mcp` then lists it. To use it from another
+folder, run `claude mcp add --scope user hhs -- uv run --project <this repo> --extra mcp hhs-mcp`.
+It has about 30 tools: read the song, change the Brief, sections, events and vocal plan, make
+takes, edit bars, copy a section, add vocals or an instrument, then measure the result
+(`analyze_take`, `render_overview`) and `wait_for_takes`. It also offers three prompts
+(`/mcp__hhs__new-song`, `write-lyrics`, `review-take`) and the song as a resource.
+
+**The `hhs` commands.** The same operations from a terminal, which is what Claude uses when you
+ask it to run commands, and what you use to check its work. Every command takes `--json`.
+
+```
+hhs song new "Night Shift" --subgenre trap --template short_32
+hhs brief set bpm=140 instruments=piano,cello
+hhs vocals plan verse1 lead --lyrics @verse1.txt
+hhs lyrics check                       # syllables per bar against the tempo
+hhs gen song --takes 2 --wait
+hhs analyze                            # levels by bar and lane, did each event land
+hhs overview --out take.png            # the take as a picture
+hhs edit harder_drums --section verse1 --wait
+hhs takes keep 3                       # yours: Claude has no tool for it
+```
+
+Exit codes: 0 done, 1 the app failed, 2 bad request (nothing changed), 3 app not reachable,
+4 a take failed, 5 refused (a busy take, a limit), 6 still running after `--timeout`.
+
+**What Claude cannot do, on purpose.** Keep a take, delete a take or a song, or bring in files
+from outside (uploads, imports, vocal import): those are yours, in the app. It can mark a take
+as discarded, which only sets a flag. Claude also cannot hear: `analyze_take` is a measurement
+(levels, whether events landed, seams, silence), and says so.
+
+**Permissions.** `examples/claude-code/settings.example.json` is a starting point for
+`.claude/settings.json`: read-only and no-audio tools are allowed, anything that spends GPU time
+asks, and `hhs takes keep` and the delete commands are denied. A Claude Code deny rule on a Bash
+command stops the form Claude usually writes, not every way to run it, so treat it as a guard
+rail rather than a lock. `examples/claude-code/CLAUDE.md.example` is a working agreement you can
+copy next to it.
+
+| Variable | Used for |
+| --- | --- |
+| `HHS_URL` | where the app is (default `http://127.0.0.1:8100`) |
+| `HHS_ACCESS_TOKEN` | the token, if the app runs with `--lan` on another machine |
+| `HHS_HOME` | where the current song is remembered (default `~/.hhs`) |
+| `HHS_MCP_EXPORT_DIR` | where the MCP's `export_take` writes (default `<data dir>/exports`) |
+
 ## Vocal separator (optional)
 
 Isolating a voice from a full song works best with a separation model. It runs from a Python
@@ -68,6 +124,7 @@ must be on PATH. Without the separator the app falls back to ACE-Step `extract`,
 - `src/hiphop_studio/draft.py`, `engines/minimax_engine.py`, `beat_switch.py`, `tempomap.py`, `harmony.py`, `access.py`: R6
 - `src/hiphop_studio/importer.py`, `sectionguess.py`, `vocal_import.py`, `align.py`, `separate.py`: importing songs and vocals
 - `src/hiphop_studio/projects.py`, `sketch.py`, `export.py`, `keycheck.py`: songs, takes, export, key check
+- `src/hiphop_studio/client.py`, `ops.py`, `cli_remote.py`, `mcp_server.py`, `analysis.py`, `lyrics_check.py`, `overview.py`: the CLI and MCP for Claude Code
 - `web/`: the browser app (React, Vite, TypeScript)
 - `workflows/comfy/`: ComfyUI API-format templates
 - `tests/`: run with `pytest` (uses fake engines, no GPU needed)

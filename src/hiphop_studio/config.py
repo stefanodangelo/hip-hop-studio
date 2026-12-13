@@ -97,6 +97,19 @@ class Settings:
     minimax_url: str = "https://api.minimax.io"
     minimax_model: str = "music-3.0"
     minimax_timeout_s: float = 600.0
+    # Help assistant: a small local language model that reads the wiki and can guide you through
+    # the screen. It runs on the CPU by default so it never competes with the engine for VRAM.
+    help_enabled: bool = True
+    help_provider: str = "ollama"  # "ollama" or "openai" (any OpenAI-compatible server)
+    help_url: str = "http://127.0.0.1:11434"
+    help_model: str = "qwen3.5:4b"
+    help_api_key: str | None = None
+    help_device: str = "cpu"  # "cpu" keeps the model off the GPU; "auto" lets the server decide
+    help_timeout_s: float = 120.0
+    help_context: int = 8192  # tokens of context asked of the model
+    help_max_steps: int = 7
+    help_wiki_dir: Path = REPO_ROOT / "docs" / "wiki"
+    help_wiki_url: str | None = "https://github.com/stefanodangelo/hip-hop-studio/wiki"
 
     @property
     def comfy_url(self) -> str:
@@ -175,4 +188,17 @@ class Settings:
             minimax_url=(get("MINIMAX_URL") or d.minimax_url).rstrip("/"),
             minimax_model=get("MINIMAX_MODEL") or d.minimax_model,
             minimax_timeout_s=_number(get("MINIMAX_TIMEOUT_S"), d.minimax_timeout_s),
+            help_enabled=_flag(get("HELP_ENABLED"), d.help_enabled),
+            help_provider=(get("HELP_PROVIDER") or d.help_provider).lower(),
+            help_url=(get("HELP_URL") or d.help_url).rstrip("/"),
+            help_model=get("HELP_MODEL") or d.help_model,
+            help_api_key=get("HELP_API_KEY") or None,
+            help_device=(get("HELP_DEVICE") or d.help_device).lower(),
+            help_timeout_s=_number(get("HELP_TIMEOUT_S"), d.help_timeout_s),
+            help_context=int(_number(get("HELP_CONTEXT"), d.help_context)),
+            help_max_steps=int(_number(get("HELP_MAX_STEPS"), d.help_max_steps)),
+            help_wiki_dir=_path(get("HELP_WIKI_DIR")) or d.help_wiki_dir,
+            help_wiki_url=(
+                d.help_wiki_url if get("HELP_WIKI_URL") is None else (get("HELP_WIKI_URL") or None)
+            ),
         )

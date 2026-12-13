@@ -1,5 +1,18 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { HELP } from "./help";
+import { slug } from "./guide/anchors";
 import type { Opt } from "./types";
+
+// An info text is the key it is stored under in HELP, which makes a steady id for the help guide.
+const HELP_KEYS = new Map<string, string>(Object.entries(HELP).map(([key, text]) => [text, key]));
+const guideId = (info: string, label: string) => HELP_KEYS.get(info) ?? slug(label);
+/** What the help guide may read off a labelled control. */
+const guide = (label: string, info: string, kind?: string) => ({
+  "data-guide-label": label,
+  "data-guide-id": guideId(info, label),
+  "data-guide-purpose": info.replace(/\n+/g, " "),
+  ...(kind ? { "data-guide-kind": kind } : {}),
+});
 
 /** An "i" button that shows what a control does. It works by tap, so it also works on a phone. */
 export function Info({ about, text }: { about: string; text: string }) {
@@ -23,7 +36,7 @@ export function Info({ about, text }: { about: string; text: string }) {
 /** A panel heading with its info button. */
 export function Head({ title, info, about = title }: { title: string; info: string; about?: string }) {
   return (
-    <div className="head">
+    <div className="head" {...guide(title, info, "region")}>
       <h3>{title}</h3>
       <Info about={about} text={info} />
     </div>
@@ -42,7 +55,7 @@ export function Field({
   children: ReactNode;
 }) {
   return (
-    <div className="field">
+    <div className="field" {...guide(label, info)}>
       <div className="field-label">
         <span>{label}</span>
         <Info about={label} text={info} />

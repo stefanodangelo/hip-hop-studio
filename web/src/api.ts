@@ -13,6 +13,7 @@ import type {
   VocalAnalysis,
   VocalImportBody,
 } from "./types";
+import type { AskBody, AskResponse, HelpStatus } from "./guide/types";
 
 async function call<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(`/api${path}`, {
@@ -45,6 +46,9 @@ const json = (method: string, body?: unknown): RequestInit => ({
 });
 
 export const api = {
+  helpStatus: () => call<HelpStatus>("/help/status"),
+  helpAsk: (body: AskBody, signal?: AbortSignal) =>
+    call<AskResponse>("/help/ask", { ...json("POST", body), signal }),
   meta: () => call<Meta>("/meta"),
   preview: (brief: Brief) => call<Preview>("/preview", json("POST", brief)),
   list: () => call<ProjectSummary[]>("/projects"),

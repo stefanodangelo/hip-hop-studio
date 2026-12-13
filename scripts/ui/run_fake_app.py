@@ -11,8 +11,16 @@ from fastapi.testclient import TestClient
 from hiphop_studio.api import create_app
 from hiphop_studio.config import Settings
 from hiphop_studio.engines import AceStepEngine, ComfyClient, ComfyEngine, MiniMaxEngine
+from tests.guide_fakes import ControlsLlm
 from tests.fakes import FakeSeparator, make_acestep_app, make_comfy_app, make_minimax_app
 import httpx
+
+
+def _scripted_reply(system, user, schema):
+    """HHS_UI_HELP_REPLY names a JSON file with the model's reply, read at each question."""
+    import json
+
+    return json.loads(Path(os.environ["HHS_UI_HELP_REPLY"]).read_text())
 
 
 class FakeProc:
@@ -44,5 +52,6 @@ app = create_app(
     s,
     {"acestep-api": ace, "comfyui": comfy, "minimax-api": minimax, "separator": FakeSeparator()},
     processes={"acestep-api": FakeProc()},
+    help_llm=ControlsLlm(pick=_scripted_reply) if os.environ.get("HHS_UI_HELP_REPLY") else ControlsLlm(),
 )
 uvicorn.run(app, host="127.0.0.1", port=8123, log_level="warning")

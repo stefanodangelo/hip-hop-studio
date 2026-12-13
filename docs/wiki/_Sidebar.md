@@ -28,6 +28,7 @@
 - [17. Phone access](Phone-Access.md)
 
 **Help and reference**
-- [18. Troubleshooting](Troubleshooting.md)
-- [19. Settings and commands](Settings-Reference.md)
-- [20. Glossary](Glossary.md)
+- [18. Help button](Help-Button.md)
+- [19. Troubleshooting](Troubleshooting.md)
+- [20. Settings and commands](Settings-Reference.md)
+- [21. Glossary](Glossary.md)

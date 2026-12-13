@@ -1,4 +1,4 @@
-"""`hhs` command line: doctor, comfy inspect/lint, spike run, serve."""
+"""`hhs` command line: doctor, comfy inspect/lint, spike run, serve, help."""
 
 from __future__ import annotations
 
@@ -89,7 +89,62 @@ def cmd_doctor(s: Settings) -> int:
         print(f"      ComfyUI template {job_type}.json: {'present' if have else 'missing'}")
     if not s.acestep_base_model:
         print("      HHS_ACESTEP_BASE_MODEL unset: extract/lego/complete need the base model")
+    _doctor_help(s)
     return 1 if problems else 0
+
+
+def _doctor_help(s: Settings) -> None:
+    """The help assistant is optional, so nothing here counts as a failure."""
+    if not s.help_enabled:
+        print("      Help assistant: off (HHS_HELP_ENABLED=0)")
+        return
+    from .guide import HelpService
+
+    service = HelpService(s)
+    wiki = service.index()
+    print(
+        f"      Help wiki: {len(wiki.pages)} pages, {len(wiki.chunks)} sections in {s.help_wiki_dir}"
+    )
+    status = service.llm.status()
+    where = f"{s.help_provider} at {s.help_url}, model {s.help_model}, device {s.help_device}"
+    if not status.reachable:
+        print(f"      Help model: not answering ({where}). Help falls back to wiki search.")
+        print(f"      {status.detail}")
+    elif status.model_present is False:
+        print(f"      Help model: server is up but {status.detail}")
+    else:
+        print(f"      Help model: ready ({where})")
+
+
+def cmd_help(s: Settings, args: argparse.Namespace) -> int:
+    from .guide import Busy, HelpService
+    from .guide.models import AskRequest, UiSnapshot
+
+    service = HelpService(s)
+    if args.help_cmd == "status":
+        print(json.dumps(service.status(), indent=2))
+        return 0
+    ui = UiSnapshot()
+    if args.ui:
+        ui = UiSnapshot.model_validate_json(args.ui.read_text(encoding="utf-8"))
+    try:
+        res = service.ask(AskRequest(question=args.question, ui=ui))
+    except Busy as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    print(f"[{res.mode}] {res.answer}\n")
+    for i, st in enumerate(res.tour, 1):
+        what = f"{st.action} {st.value}" if st.value else st.action
+        flags = " (already set)" if st.already else " (locked)" if st.locked else ""
+        print(f"  {i}. {st.target}: {what}{flags}\n     {st.title}: {st.body}")
+    for note in res.notes:
+        print(f"  note: {note}")
+    if res.continues_on:
+        print(f"  the tour continues on: {res.continues_on}")
+    for src in res.sources:
+        print(f"  source: {src.title}{' > ' + src.heading if src.heading else ''} {src.url or ''}")
+    print(f"\n{res.ms} ms, model {res.model or 'none'}")
+    return 0
 
 
 def _has_separator(python: Path) -> bool:
@@ -265,6 +320,15 @@ def build_parser() -> argparse.ArgumentParser:
     bench.add_argument("--subgenre", default="trap")
     bench.add_argument("--takes", type=int, default=10)
 
+    helpp = sub.add_parser("help", help="the help assistant: ask the wiki a question")
+    hsub = helpp.add_subparsers(dest="help_cmd", required=True)
+    hsub.add_parser("status", help="wiki size and whether the help model is answering")
+    ask = hsub.add_parser("ask", help="ask a question the way the Help button does")
+    ask.add_argument("question")
+    ask.add_argument(
+        "--ui", type=Path, help="a saved screen snapshot (JSON) to get a tour for; else answer only"
+    )
+
     serve = sub.add_parser("serve", help="run the app (backend and web)")
     serve.add_argument("--host", default="127.0.0.1")
     serve.add_argument("--port", type=int, default=8100)
@@ -292,6 +356,8 @@ def main(argv: list[str] | None = None) -> int:
             return cmd_bench(s, args.subgenre, args.takes)
         if args.cmd == "serve":
             return cmd_serve(s, args.host, args.port, args.lan)
+        if args.cmd == "help":
+            return cmd_help(s, args)
     except EngineError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1

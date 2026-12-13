@@ -1,0 +1,1 @@
+HipHop Studio runs on your own computer. [Report a problem](https://github.com/stefanodangelo/hip-hop-studio/issues) · [Edit these pages](https://github.com/stefanodangelo/hip-hop-studio/tree/main/docs/wiki)

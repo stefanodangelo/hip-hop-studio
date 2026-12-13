@@ -4,31 +4,29 @@ AI-assisted hip-hop beat and song maker: a standalone browser app on top of a he
 (ACE-Step 1.5 through ComfyUI and/or ACE-Step's own API server). Runs locally on one GPU
 (target: RTX 4070 Ti, 12 GB).
 
-Plan and release order (R0 to R6): see the design doc, summarised in `docs/R0.md`.
+**How to use it:** see the [wiki](https://github.com/stefanodangelo/hip-hop-studio/wiki).
 
 ## Status
 
 - **R0, engine spike** (done in code, run it on your GPU): which engine runs which job, how long,
-  how much VRAM. [docs/R0.md](docs/R0.md)
+  how much VRAM.
 - **R1, beat sketchpad**: Brief screen, phrase tables and banned-word filter, takes,
-  player, export. [docs/R1.md](docs/R1.md)
+  player, export.
 - **R2, arranged beat**: sections, bar events (stops, drop-out, filter, riser, tag),
-  grid lock, Drums + 808 / Music lanes, stems export. [docs/R2.md](docs/R2.md)
+  grid lock, Drums + 808 / Music lanes, stems export.
 - **R3, Studio**: select bars and lanes, repaint presets, copy a section, A/B versions,
-  history and undo. [docs/R3.md](docs/R3.md)
+  history and undo.
 - **R4, vocals**: lead, ad-libs and vocalisms per section in one voice, redo any of
-  them in the Studio, your own recording, 5-stem export. [docs/R4.md](docs/R4.md)
+  them in the Studio, your own recording, 5-stem export.
 - **R5, samples and instruments**: build a beat around a loop (upload or AI-made), match
-  its tempo and key, flip it, add an instrument on one section. [docs/R5.md](docs/R5.md)
+  its tempo and key, flip it, add an instrument on one section.
 - **R6, drafts, beat switch, phone**: whole-song MiniMax drafts that open as editable
   lanes, a beat switch across tempo or key joined on the bar line, an optional chord lock with a
   Harmony Check on the Music lane, and phone access over Wi-Fi (`hhs serve --lan`).
-  [docs/R6.md](docs/R6.md)
 - **Import and bring in vocals**: start from a finished song and rearrange it, or put the voice
-  from another file (your rapper's take) on your beat. [docs/UI.md](docs/UI.md)
+  from another file (your rapper's take) on your beat.
 - **DAW-style UI**: one window with a step switcher, a song rail, timelines with waveforms and an
   inspector. In Edit you drag across bars, then pick a preset, right-click, or describe the change.
-  [docs/UI.md](docs/UI.md)
 
 ## Quick start
 
@@ -71,3 +69,16 @@ must be on PATH. Without the separator the app falls back to ACE-Step `extract`,
 - `web/`: the browser app (React, Vite, TypeScript)
 - `workflows/comfy/`: ComfyUI API-format templates
 - `tests/`: run with `pytest` (uses fake engines, no GPU needed)
+
+## Wiki
+
+The wiki pages live in `docs/wiki/`. A push to `main` that changes them publishes them to the
+[GitHub wiki](https://github.com/stefanodangelo/hip-hop-studio/wiki), so edit them here, not there.
+`_Sidebar.md` sets the page order, which also drives the Previous and Next buttons.
+
+Preview them locally with MkDocs, then open http://127.0.0.1:8000/Home/:
+
+```
+scripts\preview_wiki.ps1      # Windows
+scripts/preview_wiki.sh       # Linux, macOS, Git Bash
+```

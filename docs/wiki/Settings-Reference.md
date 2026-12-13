@@ -8,6 +8,8 @@ Settings go in `.env` at the root of the repository. A real environment variable
 | --- | --- |
 | `hhs serve` | Runs the app on port 8100 (`--port`, `--host`, `--lan`) |
 | `hhs doctor` | Checks the setup |
+| `hhs help status` | Shows whether the [Help button](Help-Button.md) can reach its model |
+| `hhs help ask "question"` | Asks the wiki a question from the terminal |
 | `hhs spike run --backend acestep` | Runs each kind of engine job once and writes a report (`comfy`, `both`) |
 | `hhs comfy inspect` | Saves the list of ComfyUI's audio nodes |
 | `hhs comfy lint` | Checks the ComfyUI templates |
@@ -19,6 +21,12 @@ Settings go in `.env` at the root of the repository. A real environment variable
 | --- | --- | --- |
 | `HHS_ENGINE` | `acestep-api` or `comfyui` | `acestep-api` |
 | `HHS_DATA_DIR` | Where songs are kept | `data` |
+| `HHS_HELP_ENABLED` | `0` hides the Help button | `1` |
+| `HHS_HELP_PROVIDER` | `ollama`, or `openai` for any OpenAI-compatible server | `ollama` |
+| `HHS_HELP_URL` | Where the help model runs | `http://127.0.0.1:11434` |
+| `HHS_HELP_MODEL` | The help model | `qwen3.5:4b` |
+| `HHS_HELP_DEVICE` | `cpu` or `auto`. CPU keeps the graphics card free for songs | `cpu` |
+| `HHS_HELP_WIKI_DIR` | Where the wiki pages are read from | `docs/wiki` |
 | `HHS_ACESTEP_ROOT` | ACE-Step folder | none |
 | `HHS_ACESTEP_COMMAND` | Command that starts its server | `uv run acestep-api` |
 | `HHS_ACESTEP_HOST`, `HHS_ACESTEP_PORT` | Its address | `127.0.0.1`, `8001` |

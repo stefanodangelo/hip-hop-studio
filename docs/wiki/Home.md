@@ -12,6 +12,8 @@ HipHop Studio is a browser app that makes hip-hop beats and songs with AI. It ru
 
 **Not installed yet?** Go to [Installation](Installation.md).
 
+**Not sure how to do something?** Ask the [Help button](Help-Button.md) in the app. It answers from these pages and can show you where to click.
+
 **Something went wrong?** Go to [Troubleshooting](Troubleshooting.md).
 
 ## The path through the app

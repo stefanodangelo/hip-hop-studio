@@ -578,3 +578,45 @@ button.link.danger:hover { color: var(--bad); }
   .toolbar.transport { gap: 0.4rem; }
   .t-snap > .muted { display: none; }
 }
+
+/* ---- help guide: the Help button, its drawer, and the guided tour ---- */
+.help-btn { display: inline-flex; align-items: center; gap: 0.4rem; background: var(--panel2); border: 1px solid var(--line); border-radius: 999px; padding: 0.3rem 0.85rem 0.3rem 0.45rem; font-size: 0.85rem; color: var(--text); min-height: 2rem; }
+.help-btn .q { width: 1.2rem; height: 1.2rem; border-radius: 50%; background: var(--accent); color: var(--accent-text); font-weight: 800; font-size: 0.78rem; display: inline-grid; place-items: center; }
+.help-btn[aria-expanded="true"] { border-color: var(--accent); color: var(--accent); }
+.help-btn.float { position: fixed; top: 1.3rem; right: 4.3rem; z-index: 40; }
+.help-btn.float[aria-expanded="true"] { display: none; } /* the drawer has its own Close */
+.help-drawer { position: fixed; top: 0; right: 0; bottom: 0; width: min(26rem, 100vw); z-index: 30; display: flex; flex-direction: column; gap: 0.8rem; padding: 1rem 1.1rem; overflow-y: auto; background: var(--panel); border-left: 1px solid var(--line); box-shadow: -14px 0 36px #000a; }
+.help-top { display: flex; align-items: center; justify-content: space-between; }
+.help-ask { display: flex; gap: 0.5rem; align-items: flex-end; }
+.help-ask textarea { flex: 1; resize: vertical; min-height: 3.2rem; max-height: 10rem; font: inherit; background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 10px; padding: 0.55rem 0.7rem; }
+.help-ask textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.help-answer { display: flex; flex-direction: column; gap: 0.7rem; align-items: flex-start; border-top: 1px solid var(--line); padding-top: 0.8rem; }
+.help-answer p { margin: 0; }
+.help-text { white-space: pre-wrap; line-height: 1.5; }
+.help-sources { width: 100%; }
+.help-sources ul { margin: 0; padding-left: 1.1rem; font-size: 0.88rem; }
+.help-sources a { color: var(--accent); }
+.help-pill { position: fixed; left: 50%; bottom: 1.2rem; transform: translateX(-50%); z-index: 100001; display: flex; gap: 0.8rem; align-items: center; padding: 0.55rem 1rem; border-radius: 999px; background: var(--panel); border: 1px solid var(--accent); box-shadow: 0 8px 28px #000c; font-size: 0.88rem; }
+.banner.warn { background: #2a2414; border-color: #6b5a2c; color: #f1d58a; }
+
+.guide-marks { position: fixed; inset: 0; width: 100vw; height: 100vh; pointer-events: none; z-index: 100000; }
+.guide-marks path { fill: none; stroke: var(--accent); stroke-width: 3.5; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 1; stroke-dashoffset: 1; filter: drop-shadow(0 0 3px #000c); }
+.guide-marks.draw path { animation: guide-draw 0.6s ease-out forwards; }
+.guide-marks.draw path:nth-child(2) { animation-delay: 0.4s; }
+@keyframes guide-draw { to { stroke-dashoffset: 0; } }
+@media (prefers-reduced-motion: reduce) { .guide-marks.draw path { animation: none; stroke-dashoffset: 0; } }
+
+.driver-popover.guide-popover { background: var(--panel); color: var(--text); border: 1px solid var(--accent); border-radius: 14px; padding: 1rem 1.1rem; min-width: 18rem; max-width: 23rem; box-shadow: 0 14px 44px #000d; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; }
+.guide-popover .driver-popover-arrow { display: none; }
+.guide-popover .driver-popover-title { font-size: 1.02rem; font-weight: 700; color: var(--text); padding-right: 1.6rem; }
+.guide-popover .driver-popover-description { font-size: 0.9rem; line-height: 1.5; color: var(--text); }
+.guide-popover .driver-popover-close-btn { color: var(--muted); }
+.guide-popover .driver-popover-close-btn:hover, .guide-popover .driver-popover-close-btn:focus-visible { color: var(--text); }
+.guide-popover .driver-popover-progress-text { color: var(--muted); }
+.guide-popover .driver-popover-footer-btn { background: var(--panel2); color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 0.35rem 0.8rem; font-size: 0.85rem; }
+.guide-popover .driver-popover-footer-btn:hover, .guide-popover .driver-popover-footer-btn:focus-visible { background: var(--panel3); }
+.guide-popover .driver-popover-next-btn { background: var(--accent); color: var(--accent-text); border-color: var(--accent); font-weight: 700; }
+.guide-popover .driver-popover-next-btn:hover, .guide-popover .driver-popover-next-btn:focus-visible { background: var(--accent); filter: brightness(1.1); }
+.guide-status { margin-top: 0.55rem; font-size: 0.84rem; color: var(--muted); }
+.guide-status.ok { color: var(--ok); font-weight: 600; }
+.guide-do { background: none; border: 0; padding: 0; color: var(--accent); font: inherit; font-weight: 650; text-decoration: underline; cursor: pointer; }

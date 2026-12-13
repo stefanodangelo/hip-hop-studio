@@ -9,6 +9,7 @@ import { ImportGrid, ImportPick } from "./ImportSong";
 import Studio from "./Studio";
 import SampleTab from "./SampleTab";
 import Stepper, { type StepState } from "./Stepper";
+import Help from "./guide/Help";
 import { Icon } from "./daw";
 import { VocalsSwitch } from "./StudioVocals";
 import TakeCard from "./TakeCard";
@@ -362,6 +363,21 @@ export default function App() {
     void Promise.all([flush(), flushArr()]).then(() => setPane("pick"), () => undefined);
   };
 
+  // what the help guide is told about where the person is
+  const SCREEN_LABELS: Record<string, string> = { takes: "Takes", arrange: "Arrange", edit: "Edit", export: "Export" };
+  const PANE_LABELS = { pick: "New beat", brief: "Brief", import: "Import a song" } as const;
+  const guideScreen = song
+    ? pane
+      ? { id: `pane.${pane}`, label: PANE_LABELS[pane] }
+      : { id: shownView, label: SCREEN_LABELS[shownView] }
+    : { id: pane ? `pane.${pane}` : "home", label: pane ? PANE_LABELS[pane] : "Home" };
+  const guideFacts = song
+    ? [
+        `A beat is open: ${song.title}.`,
+        hasSong ? "A full song take exists." : takesDone ? "Sketch takes exist, but no full song yet." : "No takes yet.",
+      ]
+    : ["No beat is open."];
+
   const brand = (
     <div className="brand">
       <span className="logo" aria-hidden>
@@ -392,6 +408,7 @@ export default function App() {
       <span className="spacer" />
       {song && brief && <Stepper states={states} current={VIEWS.indexOf(shownView)} onGo={goStep} />}
       <span className="spacer" />
+      <Help screen={guideScreen} facts={guideFacts} floating={pane !== null} />
       <span className={`chip ${engine.ready ? "ok" : ""}`} title="The engine starts when you make a beat">
         {engine.ready ? "● Engine running" : "○ Engine starts on demand"}
       </span>

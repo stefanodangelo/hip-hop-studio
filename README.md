@@ -57,6 +57,16 @@ Then put the full path of `data/separator-venv/Scripts/python.exe` in `.env` as
 must be on PATH. Without the separator the app falls back to ACE-Step `extract`, which needs
 `HHS_ACESTEP_BASE_MODEL`.
 
+## Help button (optional)
+
+The **Help** button in the app answers questions from the wiki and, when the answer is something
+to do on screen, plays a guided tour: the page dims, the control to use is circled, and each step
+says what it does. Install [Ollama](https://ollama.com), run `ollama pull qwen3.5:4b`, and ask.
+It works for any wiki and any screen: the controls are read from the page, and the wiki is read
+from `docs/wiki`, so a new page or control needs no change here. Without a model, Help falls back
+to the wiki's own text. `hhs help status` checks it, `hhs help ask "..."` asks from the terminal,
+and the `HHS_HELP_*` settings are in `.env.example`.
+
 ## Layout
 
 - `src/hiphop_studio/engines/`: adapters (ComfyUI client and templates, ACE-Step REST client, process manager)
@@ -66,7 +76,8 @@ must be on PATH. Without the separator the app falls back to ACE-Step `extract`,
 - `src/hiphop_studio/draft.py`, `engines/minimax_engine.py`, `beat_switch.py`, `tempomap.py`, `harmony.py`, `access.py`: R6
 - `src/hiphop_studio/importer.py`, `sectionguess.py`, `vocal_import.py`, `align.py`, `separate.py`: importing songs and vocals
 - `src/hiphop_studio/projects.py`, `sketch.py`, `export.py`, `keycheck.py`: songs, takes, export, key check
-- `web/`: the browser app (React, Vite, TypeScript)
+- `src/hiphop_studio/guide/`: the Help button's backend (wiki search, model client, tour checking)
+- `web/`: the browser app (React, Vite, TypeScript); `web/src/guide/` is the Help button and its tour
 - `workflows/comfy/`: ComfyUI API-format templates
 - `tests/`: run with `pytest` (uses fake engines, no GPU needed)
 

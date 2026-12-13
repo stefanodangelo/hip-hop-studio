@@ -26,6 +26,7 @@ from .engines import (
     SeparatorEngine,
 )
 from .engines.process import ManagedProcess, acestep_process, comfy_process
+from .guide import HelpService, LlmClient, build_help_router
 from .importer import ImportService
 from .jobs import JobSpec, JobType
 from .metrics import gpu_info, read_vram_used_mib
@@ -84,6 +85,7 @@ def create_app(
     engines: dict[str, Engine] | None = None,
     processes: dict[str, ManagedProcess] | None = None,
     web_dir: Path | None = None,
+    help_llm: LlmClient | None = None,
 ) -> FastAPI:
     if engines is None:
         engines = {
@@ -152,6 +154,9 @@ def create_app(
             vocal_import,
         )  # fmt: skip
     )
+    help_service = HelpService(settings, help_llm)
+    app.include_router(build_help_router(help_service))
+    app.state.help = help_service
     app.state.store, app.state.service, app.state.manager = store, service, manager
     app.state.studio, app.state.vocals, app.state.samples = studio, vocals, samples
     app.state.jobs = jobs

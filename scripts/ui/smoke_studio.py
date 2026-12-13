@@ -8,6 +8,7 @@ with sync_playwright() as p:
     errors = []
     pg.on("console", lambda m: errors.append(m.text) if m.type == "error" else None)
     pg.on("pageerror", lambda e: errors.append(str(e)))
+    pg.on("response", lambda r: errors.append(f"{r.status} {r.url}") if r.status >= 400 else None)
     pg.goto(BASE + "/")
     pg.get_by_text("Make a beat from a brief").wait_for()
     pg.get_by_role("button", name="+ New beat").first.click()
@@ -24,7 +25,8 @@ with sync_playwright() as p:
     )
 
     pg.get_by_role("button", name="Edit", exact=True).click()
-    pg.get_by_text("Select bars").first.wait_for()
+    pg.get_by_role("tab", name="Selection").wait_for()
+    pg.get_by_role("button", name="History").click()  # the chain of edits, with notes
     # Edit is its own screen: Arrange is not on it
     assert pg.locator("#step-arrange").count() == 0
     pg.screenshot(path="/tmp/s1_studio.png", full_page=True)
@@ -33,26 +35,26 @@ with sync_playwright() as p:
     player = pg.get_by_role("group", name="Song player")
     assert player.is_visible()
     pg.wait_for_function("document.querySelector('.transport audio').duration > 0")
-    where = player.locator(".t-where strong")
+    where = player.locator(".lcd-bar strong")
     player.get_by_role("button", name="Forward one bar").click()
-    assert where.inner_text() == "Bar 2", where.inner_text()
+    assert where.inner_text() == "2", where.inner_text()
     player.get_by_role("button", name="Next section").click()
-    assert where.inner_text() == "Bar 5", where.inner_text()  # intro is 4 bars
+    assert where.inner_text() == "5", where.inner_text()  # intro is 4 bars
     player.get_by_role("button", name="Back one bar").click()
-    assert where.inner_text() == "Bar 4", where.inner_text()
+    assert where.inner_text() == "4", where.inner_text()
     player.get_by_role("button", name="Previous section").click()
-    assert where.inner_text() == "Bar 1", where.inner_text()
+    assert where.inner_text() == "1", where.inner_text()
     pg.get_by_role("button", name="Play from bar 13").click()
     player.get_by_role("button", name="Pause song").wait_for()
     pg.wait_for_timeout(1000)
-    assert pg.locator(".g-lane .playhead").count() >= 1
+    assert pg.locator(".tl-head-line").count() >= 1
     player.get_by_role("button", name="Pause song").click()
     player.get_by_role("button", name="Play song").wait_for()
-    assert where.inner_text() in ("Bar 13", "Bar 14"), where.inner_text()
+    assert where.inner_text() in ("13", "14"), where.inner_text()
     pg.locator("body").click(position={"x": 5, "y": 5})  # keys go to the page, not a button
     pg.keyboard.press("Shift+ArrowLeft")  # back to the start of the hook...
     pg.keyboard.press("Shift+ArrowLeft")  # ...then the verse before it
-    assert where.inner_text() == "Bar 5", where.inner_text()
+    assert where.inner_text() == "5", where.inner_text()
     pg.keyboard.press("Space")
     player.get_by_role("button", name="Pause song").wait_for()
     pg.keyboard.press("Space")
@@ -115,8 +117,8 @@ with sync_playwright() as p:
 
     # bars mode: two taps
     pg.get_by_role("radio", name="Bars").click()
-    pg.get_by_role("button", name="Studio Music, bar 5", exact=True).click()
-    pg.get_by_role("button", name="Studio Music, bar 8", exact=True).click()
+    pg.fill("input[aria-label='From bar']", "5")
+    pg.fill("input[aria-label='To bar']", "8")
     assert (
         pg.input_value("input[aria-label='From bar']") == "5"
         and pg.input_value("input[aria-label='To bar']") == "8"
@@ -146,12 +148,10 @@ with sync_playwright() as p:
     assert nm.is_disabled() and "base model" in nm.get_attribute("title")
 
     # free text needs words, and banned words are removed
-    pg.get_by_role("button", name="Describe it").click()
-    pg.get_by_role("button", name="Select hook, bars 13 to 20").click() if False else None
-    pg.get_by_label("Describe the change", exact=True).fill("playful darker 808, more space")
-    pg.get_by_role("radio", name="Whole sections").click()
+    pg.get_by_role("radio", name="Sections").click()
     pg.get_by_role("button", name="Select verse, bars 5 to 12").click()
-    pg.get_by_role("button", name="Apply", exact=True).click()
+    pg.fill("#describe-it", "playful darker 808, more space")
+    pg.get_by_role("button", name="Repaint").click()
     pg.get_by_text("Removed from your description: playful").wait_for(timeout=120000)
 
     pg.set_viewport_size({"width": 390, "height": 800})

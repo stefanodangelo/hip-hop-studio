@@ -26,9 +26,8 @@ Plan and release order (R0 to R6): see the design doc, summarised in `docs/R0.md
   [docs/R6.md](docs/R6.md)
 - **Import and bring in vocals**: start from a finished song and rearrange it, or put the voice
   from another file (your rapper's take) on your beat. [docs/UI.md](docs/UI.md)
-- **UI refactor, progressive flow** (this branch): the app opens on your song, "New beat" opens a
-  side pane with the brief and an optional sample, and arranging and editing are one workspace.
-  Edit has a "Split vocals and mute" button, so a version can export as the instrumental.
+- **DAW-style UI**: one window with a step switcher, a song rail, timelines with waveforms and an
+  inspector. In Edit you drag across bars, then pick a preset, right-click, or describe the change.
   [docs/UI.md](docs/UI.md)
 
 ## Quick start

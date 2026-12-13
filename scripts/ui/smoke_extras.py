@@ -33,9 +33,7 @@ with sync_playwright() as p:
     pg.get_by_role("dialog").get_by_role("button", name="Close").click()
     pg.get_by_role("button", name="Arrange", exact=True).click()
     pg.select_option("select[aria-label='Start from a layout']", "short_32")
-    pg.get_by_text("Make vocals").first.wait_for()
-    if not pg.locator("details.vsec:nth-of-type(2)[open]").count():
-        pg.locator("details.vsec:nth-of-type(2) summary").click()
+    pg.locator("button[aria-label^='Section 2:']").click()
     pg.locator("input[aria-label='Lead on, section 2']").check()
     pg.locator("textarea[aria-label='Lead lyrics, section 2']").fill("first line\nsecond line")
     pg.get_by_role("button", name="Make song", exact=False).click()
@@ -51,18 +49,21 @@ with sync_playwright() as p:
 
     # Studio: move backing to Vocalisms in the verse, no AI
     pg.get_by_role("button", name="Edit", exact=True).click()
-    pg.get_by_text("Select bars").first.wait_for()
+    pg.get_by_role("tab", name="Selection").wait_for()
+    pg.get_by_role("button", name="History").click()
     pg.get_by_role("button", name="Select verse, bars 5 to 12").click()
+    pg.get_by_role("tab", name="Song").click()
     pg.select_option("select[aria-label='Move to lane']", "vocalisms")
     pg.get_by_role("button", name="Move bars 5–12").click()
     pg.get_by_text("in bars 5–12.").first.wait_for(timeout=60000)
 
     # Vocals switch, in place: off, the song's mix and export are the instrumental; no new version
+    pg.get_by_role("tab", name="Vocals").click()
     vox = pg.get_by_role("region", name="Vocals")
-    switch = vox.get_by_role("switch", name="Vocals on")
+    switch = pg.get_by_role("switch", name="Vocals on")  # on the Vocals track of the timeline
     assert switch.is_checked()
     edits = pg.locator(".history > span").count()
-    vox.locator("label.switch").click()
+    pg.locator(".tl-group label.switch").click()
     vox.get_by_text("The vocals are off").wait_for(timeout=30000)
     assert not switch.is_checked()
     assert pg.locator(".history > span").count() == edits, "a switch, not an edit"
@@ -74,8 +75,9 @@ with sync_playwright() as p:
     pg.get_by_role("button", name="Arrange", exact=True).click()
     assert pg.get_by_text("Instrumental", exact=True).count() >= 1
     pg.get_by_role("button", name="Edit", exact=True).click()
-    vox.locator("label.switch").click()
-    vox.get_by_text("include the vocals").wait_for(timeout=30000)
+    pg.get_by_role("tab", name="Vocals").click()
+    pg.locator(".tl-group label.switch").click()
+    vox.get_by_text("every export include them").wait_for(timeout=30000)
 
     # Generate vocals from lyrics: one box per section, the verse prefilled from the plan
     verse = vox.get_by_label("Lyrics, Verse bars 5 to 12")
@@ -92,9 +94,10 @@ with sync_playwright() as p:
         timeout=180000,
     )
     assert vox.get_by_label("Lyrics, Hook bars 13 to 20").input_value() == "hook line one\nhook line two"
-    assert vox.get_by_role("switch", name="Vocals on").is_checked()
+    assert pg.get_by_role("switch", name="Vocals on").is_checked()
 
     # Beat switch at bar 21 to boom bap, a different tempo
+    pg.get_by_role("tab", name="Song").click()
     pg.fill("input[aria-label='Switch from bar']", "21")
     pg.select_option("select[aria-label='Switch subgenre']", "boom_bap")
     assert pg.input_value("input[aria-label='Switch BPM']") == "90"
@@ -112,7 +115,7 @@ with sync_playwright() as p:
     pg.set_viewport_size({"width": 390, "height": 900})
     width = pg.evaluate("document.documentElement.scrollWidth")
     if width > 392:
-        wide = pg.evaluate("""[...document.querySelectorAll('body *')].filter(e => { const r = e.getBoundingClientRect(); return r.right > 392 && r.width > 0 && !e.closest('.gridwrap, .stepper'); }).slice(0, 6).map(e => e.tagName + '.' + e.className + ' ' + Math.round(e.getBoundingClientRect().right))""")
+        wide = pg.evaluate("""[...document.querySelectorAll('body *')].filter(e => { const r = e.getBoundingClientRect(); return r.right > 392 && r.width > 0 && !e.closest('.tl-scroll, .stepper'); }).slice(0, 6).map(e => e.tagName + '.' + e.className + ' ' + Math.round(e.getBoundingClientRect().right))""")
         assert width <= 392, (width, wide)
     assert not errors, errors
     print("EXTRAS OK")

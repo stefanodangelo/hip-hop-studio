@@ -41,7 +41,9 @@ with sync_playwright() as p:
     pane.get_by_role("button", name="Import", exact=True).click()
 
     # it lands on Edit by itself once the import is done
-    pg.get_by_role("region", name="Bring in vocals").wait_for(timeout=180000)
+    pg.get_by_role("tab", name="Vocals").wait_for(timeout=180000)
+    pg.get_by_role("tab", name="Vocals").click()
+    pg.get_by_role("region", name="Bring in vocals").wait_for()
     pg.get_by_role("button", name=re.compile(r"^Select \w+, bars 1 to")).wait_for()
     pg.screenshot(path=f"{SHOTS}/import2_edit.png", full_page=True)
     assert pg.get_by_text("Lead", exact=True).count() > 0
@@ -57,11 +59,13 @@ with sync_playwright() as p:
     expect(vocals.get_by_text("Isolating the vocals")).to_have_count(0)
 
     # ad-libs over the voice
+    pg.get_by_role("button", name="History").click()
     pg.locator(".history").wait_for()
+    pg.get_by_role("tab", name="Selection").click()
     pg.get_by_role("button", name=re.compile(r"^Select \w+, bars 1 to")).click()
     pg.get_by_label("To bar", exact=True).fill("12")
     pg.get_by_role("button", name="More ad-libs", exact=True).click()
-    pg.get_by_role("button", name="Apply").click()
+    pg.get_by_role("button", name="Apply", exact=True).click()
     pg.get_by_role("button", name="Undo More ad-libs").wait_for(timeout=120000)
 
     # the last section goes first; an imported song is joined with a crossfade unless asked

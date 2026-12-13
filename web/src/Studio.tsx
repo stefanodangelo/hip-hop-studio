@@ -1,41 +1,22 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "./api";
-import { makeEvent } from "./Arrangement";
-import { Confirm, Field, Head, Seg } from "./controls";
+import { makeEvent, span, summary } from "./Arrangement";
+import { Confirm, Field, Head, Info, Seg } from "./controls";
+import { barFrac, ContextMenu, Dialog, Icon, laneColor, laneName, useBarWidth, useHeadWidth, usePeaks, Wave, type MenuItem } from "./daw";
 import { HELP } from "./help";
 import { barAtS, barStartS } from "./tempo";
 import type { AnyLane, ArrEvent, Arrangement as Arr, Asset, Meta, Section, SwitchBody, Take, TakeSection, VocalLane } from "./types";
 import BringInVocals from "./BringInVocals";
 import SectionStrip from "./SectionStrip";
-import StudioVocals from "./StudioVocals";
+import StudioVocals, { prefillLyrics, VocalsSwitch } from "./StudioVocals";
 
-const laneName = (id: string, meta: Meta) =>
-  meta.vocals.layers.find((l) => l.id === id)?.label ??
-  (id === "sample" ? "Sample" : meta.instruments.find((i) => `inst_${i.id}` === id)?.label ?? id);
-
-const BAR_W = 30;
+const BEAT_H = 64;
+const VOX_H = 52;
 
 const clock = (s: number) => {
   const t = Math.max(0, Math.floor(s));
   return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, "0")}`;
 };
-
-/** Small transport icons, drawn so they look the same on every system (no emoji fallback). */
-function Icon({ name }: { name: "play" | "pause" | "prev" | "next" | "back" | "fwd" }) {
-  const d = {
-    play: "M7 4.5v15l12-7.5z",
-    pause: "M6.5 4.5h4v15h-4zM13.5 4.5h4v15h-4z",
-    prev: "M5 5h2.5v14H5zM19 5v14L8.5 12z",
-    next: "M16.5 5H19v14h-2.5zM5 5v14l10.5-7z",
-    back: "M12 6v12L3.5 12zM20.5 6v12L12 12z",
-    fwd: "M12 6v12l8.5-6zM3.5 6v12L12 12z",
-  }[name];
-  return (
-    <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden focusable="false">
-      <path d={d} fill="currentColor" />
-    </svg>
-  );
-}
 
 type Preset = Meta["studio"]["presets"][number];
 
@@ -140,7 +121,20 @@ type Props = {
   onRate: (takeId: string, r: "keep" | "discard" | null) => void;
   onDelete: (takeId: string) => void;
   onError: (e: unknown) => void;
+  /** The song's key, for the transport display. */
+  keyName?: string;
+  /** Events are set in Arrange: a click on one goes there. */
+  onGoArrange?: () => void;
 };
+
+/** Which tab of the inspector, and the groups the presets are shown in. */
+type Tab = "selection" | "vocals" | "song";
+const GROUPS: { name: string; jobs: Preset["job"][] }[] = [
+  { name: "Beat", jobs: ["repaint", "event"] },
+  { name: "Music", jobs: ["instrument", "copy", "lego"] },
+  { name: "Vocals", jobs: ["vocal", "clear"] },
+];
+const groupOf = (x: Preset) => (x.id === "free_text" ? null : GROUPS.find((g) => g.jobs.includes(x.job))?.name ?? "Beat");
 
 export default function Studio(p: Props) {
   const { meta } = p;
@@ -156,7 +150,7 @@ export default function Studio(p: Props) {
   const [removing, setRemoving] = useState<number | null>(null); // "−" on a section asks first
   const [orderSlot, setOrderSlot] = useState<HTMLDivElement | null>(null);
   const [start, setStart] = useState(1);
-  const [end, setEnd] = useState(Math.min(8, Math.max(planTotal, 1)));
+  const [end, setEnd] = useState(Math.max(1, Math.min(plan.sections[0]?.bars ?? 8, planTotal || 8)));
   const [anchor, setAnchor] = useState<number | null>(null);
   const [snap, setSnap] = useState<"section" | "bar">("section");
   const [presetId, setPresetId] = useState("harder_drums");
@@ -171,6 +165,19 @@ export default function Studio(p: Props) {
   });
   const [moveFrom, setMoveFrom] = useState<VocalLane>("adlibs");
   const [moveTo, setMoveTo] = useState<VocalLane>("vocalisms");
+  const [tab, setTab] = useState<Tab>("selection");
+  const [menu, setMenu] = useState<{ x: number; y: number; lane: string | null } | null>(null);
+  const [histOpen, setHistOpenRaw] = useState(() => localStorage.getItem("hhs.history") === "1");
+  const setHistOpen = (v: boolean) => {
+    setHistOpenRaw(v);
+    localStorage.setItem("hhs.history", v ? "1" : "0");
+  };
+  const [switchOpen, setSwitchOpen] = useState(false);
+  const [moveAsk, setMoveAsk] = useState<{ from: VocalLane; to: VocalLane } | null>(null);
+  const [ghost, setGhost] = useState<{ lane: string; to: string | null } | null>(null);
+  const [ask, setAsk] = useState(""); // the Describe it bar
+  const askRef = useRef<HTMLInputElement>(null);
+  const dragRef = useRef<{ mode: "sel" | "maybe-move" | "move"; bar: number; x: number; y: number; lane: string } | null>(null);
   // the song player pinned to the bottom of the screen: it plays the version being edited
   const audioRef = useRef<HTMLAudioElement>(null);
   const gridRef = useRef<HTMLDivElement>(null);
@@ -227,6 +234,10 @@ export default function Studio(p: Props) {
   const arrangement: Arr = useMemo(() => ({ ...plan, sections: takeSections(base, plan) }), [base, plan]);
   const total = arrangement.sections.reduce((n, s) => n + s.bars, 0);
   const preset = studio.presets.find((x) => x.id === presetId) ?? studio.presets[0];
+  const HEAD = useHeadWidth(); // the track headers on the left of the timeline
+  const fit = useBarWidth(total, HEAD);
+  const barW = fit.barW;
+  const peaks = usePeaks(p.songId, base?.id, !!base && base.status === "ok");
 
   // the vocals switch changes the mix of the same take, so it is part of the audio's address
   const audioVersion = `${p.version}${base && vocalsMuted(base) ? "-novox" : ""}`;
@@ -241,9 +252,9 @@ export default function Studio(p: Props) {
   useEffect(() => {
     const wrap = gridRef.current;
     if (!playing || !wrap) return;
-    const x = (headBar - 1) * BAR_W;
-    if (x < wrap.scrollLeft || x > wrap.scrollLeft + wrap.clientWidth - 86 - 3 * BAR_W) wrap.scrollLeft = Math.max(0, x - 2 * BAR_W);
-  }, [headBar, playing]);
+    const x = (headBar - 1) * barW;
+    if (x < wrap.scrollLeft || x > wrap.scrollLeft + wrap.clientWidth - HEAD - 3 * barW) wrap.scrollLeft = Math.max(0, x - 2 * barW);
+  }, [headBar, playing, barW]);
 
   useEffect(() => {
     if (preset.job === "clear") {
@@ -310,8 +321,15 @@ export default function Studio(p: Props) {
   const toggleLane = (l: AnyLane) =>
     setLanes((cur) => (cur.includes(l) ? (cur.length > 1 ? cur.filter((x) => x !== l) : cur) : [...cur, l]));
 
-  const apply = async () => {
-    if (!base || typeof region === "string") return;
+  const apply = async (over?: { preset: Preset; prompt: string }) => {
+    const preset = over?.preset ?? presetNow;
+    const prompt = over ? over.prompt : promptNow;
+    const region = resolveRegion(preset, start, end, arrangement, total, studio.max_region_bars);
+    const lanes = over ? (lanesNow.every((l) => l === "drums" || l === "music") ? lanesNow : (["drums", "music"] as AnyLane[])) : lanesNow;
+    if (!base || typeof region === "string") {
+      if (typeof region === "string") p.onError(new Error(region));
+      return;
+    }
     setNote(null);
     try {
       if (preset.job === "copy") {
@@ -352,11 +370,15 @@ export default function Studio(p: Props) {
           count,
         });
         p.onSong(s.takes);
+        if (over) setAsk("");
       }
     } catch (e) {
       p.onError(e);
     }
   };
+  const presetNow = preset;
+  const promptNow = prompt;
+  const lanesNow = lanes;
 
   if (songTakes.length === 0 || !base) {
     return (
@@ -374,7 +396,6 @@ export default function Studio(p: Props) {
         : preset.job === "clear"
           ? "Clear now"
           : "Apply";
-  const vocalLanes = meta.vocals.layers.filter((l) => base.lanes?.[l.id] || lanes.includes(l.id as AnyLane));
   const extraLanes = Object.keys(base.lanes ?? {}).filter((k) => k === "sample" || k.startsWith("inst_"));
   const doSwitch = async () => {
     setNote(null);
@@ -391,13 +412,13 @@ export default function Studio(p: Props) {
       p.onError(e);
     }
   };
-  const doMove = async () => {
+  const doMove = async (from: VocalLane = moveFrom, to: VocalLane = moveTo) => {
     if (typeof region === "string") return;
     setNote(null);
     try {
-      const s = await api.moveVocals(p.songId, base.id, { from_lane: moveFrom, to_lane: moveTo, start_bar: region.start, end_bar: region.end });
+      const s = await api.moveVocals(p.songId, base.id, { from_lane: from, to_lane: to, start_bar: region.start, end_bar: region.end });
       p.onSong(s.takes);
-      setNote(`Moved ${laneName(moveFrom, meta)} to ${laneName(moveTo, meta)} in ${regionText}.`);
+      setNote(`Moved ${laneName(from, meta)} to ${laneName(to, meta)} in ${regionText}.`);
     } catch (e) {
       p.onError(e);
     }
@@ -531,173 +552,402 @@ export default function Studio(p: Props) {
     setNote(null);
   };
   const inSel = (bar: number) => bar >= shown.start && bar <= shown.end;
+  const vocalIds = meta.vocals.layers.map((l) => l.id as VocalLane);
+  const beatRows = [
+    ...meta.arrangement.lanes.map((l) => l.id as string),
+    ...extraLanes,
+  ];
+  const changing: string[] = preset.job === "repaint" || preset.job === "copy" || preset.job === "clear" ? lanes : [...preset.lanes];
+  const targetable = (lane: string) =>
+    preset.job === "clear" ? vocalIds.includes(lane as VocalLane) : (preset.job === "repaint" || preset.job === "copy") && meta.arrangement.lanes.some((l) => l.id === lane);
+  const target = (lane: string) => {
+    if (!targetable(lane)) return;
+    if (preset.job === "clear") setLanes([lane as AnyLane]);
+    else toggleLane(lane as AnyLane);
+  };
+  const setLevel = (lane: string, db: number) => {
+    const levels = { ...plan.levels };
+    if (db === 0) delete levels[lane as AnyLane];
+    else levels[lane as AnyLane] = db;
+    p.onArrangement({ ...plan, levels });
+  };
+  const firsts = arrangement.sections.reduce<number[]>((a, _s, i) => [...a, i === 0 ? 1 : a[i - 1] + arrangement.sections[i - 1].bars], []);
+  const secIndexAt = (bar: number) => {
+    const i = firsts.findIndex((f, k) => bar >= f && bar < f + arrangement.sections[k].bars);
+    return i < 0 ? arrangement.sections.length - 1 : i;
+  };
+  const selSec = arrangement.sections[secIndexAt(shown.start)];
+  const lyricsNow = prefillLyrics(base, arrangement.sections);
+  const working = pending.some((t) => t.status !== "failed");
+  const failed = pending.filter((t) => t.status === "failed");
+  const dur0 = peaks?.duration_s ?? base.duration_s ?? dur;
 
-  return (
-    <div className="studio with-transport">
-      <section className="panel">
-        <div className="row-head">
-          <Head title="Song" info={HELP.versionToEdit} />
-          {tips.length > 1 && (
-            <select aria-label="Song take to edit" value={base.id} onChange={(e) => setRootId(e.target.value)}>
-              {tips.map((t) => (
-                <option key={t.id} value={t.id}>
-                  {songName(t)}
-                </option>
-              ))}
-            </select>
-          )}
+  // pointer: drag across the lanes to select; drag a vocal clip up or down to move it to another lane
+  const barAt = (clientX: number, el: HTMLElement) => {
+    const r = el.getBoundingClientRect();
+    return Math.max(1, Math.min(total, Math.floor((clientX - r.left - HEAD) / barW) + 1));
+  };
+  const laneAt = (x: number, y: number) => (document.elementFromPoint(x, y) as HTMLElement | null)?.closest<HTMLElement>("[data-lane]")?.dataset.lane ?? null;
+  const selectRange = (a: number, b: number) => {
+    let lo = Math.min(a, b);
+    let hi = Math.max(a, b);
+    if (snap === "section") {
+      lo = firsts[secIndexAt(lo)];
+      const j = secIndexAt(hi);
+      hi = firsts[j] + arrangement.sections[j].bars - 1;
+    }
+    setStart(lo);
+    setEnd(hi);
+    setAnchor(null);
+  };
+  const onDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    const t = e.target as HTMLElement;
+    const lane = t.closest<HTMLElement>(".tl-lane")?.dataset.lane;
+    if (e.button !== 0 || !lane || t.closest("button, input, a")) return;
+    const bar = barAt(e.clientX, e.currentTarget);
+    const onClip = !!t.closest(".clip");
+    const movable = vocalIds.includes(lane as VocalLane) && onClip && inSel(bar) && !!base.lanes?.[lane];
+    if (e.shiftKey) {
+      selectRange(shown.start, bar);
+      return;
+    }
+    dragRef.current = { mode: movable ? "maybe-move" : "sel", bar, x: e.clientX, y: e.clientY, lane };
+    e.currentTarget.setPointerCapture(e.pointerId);
+    if (!movable) selectRange(bar, bar);
+  };
+  const onMoveP = (e: React.PointerEvent<HTMLDivElement>) => {
+    const d = dragRef.current;
+    if (!d) return;
+    if (d.mode === "maybe-move") {
+      const dx = Math.abs(e.clientX - d.x);
+      const dy = Math.abs(e.clientY - d.y);
+      if (dy > 14 && dy > dx) d.mode = "move";
+      else if (dx > 6) {
+        d.mode = "sel";
+        selectRange(d.bar, d.bar);
+      } else return;
+    }
+    if (d.mode === "move") {
+      const to = laneAt(e.clientX, e.clientY);
+      setGhost({ lane: d.lane, to: to && vocalIds.includes(to as VocalLane) && to !== d.lane ? to : null });
+      return;
+    }
+    selectRange(d.bar, barAt(e.clientX, e.currentTarget));
+  };
+  const onUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    const d = dragRef.current;
+    dragRef.current = null;
+    if (!d) return;
+    if (d.mode === "maybe-move") selectRange(d.bar, d.bar);
+    if (d.mode === "move") {
+      const to = laneAt(e.clientX, e.clientY);
+      setGhost(null);
+      if (to && to !== d.lane && vocalIds.includes(to as VocalLane)) setMoveAsk({ from: d.lane as VocalLane, to: to as VocalLane });
+    }
+  };
+  const onContext = (e: React.MouseEvent<HTMLDivElement>) => {
+    const t = e.target as HTMLElement;
+    const lane = t.closest<HTMLElement>(".tl-lane")?.dataset.lane ?? null;
+    if (!lane) return;
+    e.preventDefault();
+    const bar = barAt(e.clientX, e.currentTarget);
+    if (!inSel(bar)) selectRange(bar, bar);
+    setMenu({ x: e.clientX, y: e.clientY, lane });
+  };
+  const openSwitch = (bar: number) => {
+    setSw({ ...sw, bar: Math.max(2, Math.min(total, bar)) });
+    setSwitchOpen(true);
+  };
+  const choose = (id: string) => {
+    setPresetId(id);
+    setTab("selection");
+  };
+  const menuItems = (): MenuItem[] => {
+    const items: MenuItem[] = [
+      { label: "Play selection", hint: "Space", onSelect: () => { seekS(selFromS); if (audioRef.current?.paused) playPause(); } },
+      { label: loopSel ? "Stop looping the selection" : "Loop the selection", on: loopSel, onSelect: () => setLoopSel(!loopSel) },
+    ];
+    for (const g of GROUPS) {
+      const list = studio.presets.filter((x) => groupOf(x) === g.name);
+      if (list.length === 0) continue;
+      items.push({ kind: "sep" }, { kind: "head", label: g.name });
+      for (const x of list) items.push({ label: x.label, on: x.id === presetId, disabled: !x.available, onSelect: () => choose(x.id) });
+    }
+    items.push({ kind: "sep" }, { label: "Describe it…", onSelect: () => askRef.current?.focus() });
+    const lane = menu?.lane;
+    if (lane && vocalIds.includes(lane as VocalLane) && base.lanes?.[lane]) {
+      for (const to of vocalIds.filter((x) => x !== lane))
+        items.push({ label: `Move ${laneName(lane, meta)} to ${laneName(to, meta)}`, disabled: p.busy, onSelect: () => setMoveAsk({ from: lane as VocalLane, to }) });
+    }
+    const si = secIndexAt(shown.start);
+    items.push(
+      { label: `Beat switch from bar ${Math.max(2, shown.start)}…`, disabled: p.busy, onSelect: () => openSwitch(shown.start) },
+      { label: `Add a section after the ${sectionLabel(arrangement.sections[si], meta)}…`, disabled: p.busy, onSelect: () => setAdding({ after: si, from: si, fresh: true }) },
+      { kind: "sep" },
+      { label: `Select the whole ${sectionLabel(arrangement.sections[si], meta)}`, onSelect: () => { setStart(firsts[si]); setEnd(firsts[si] + arrangement.sections[si].bars - 1); } },
+    );
+    return items;
+  };
+
+  const pendingText = (t: Take) =>
+    t.edit?.kind === "rearrange"
+      ? `smoothing the joins… ${t.edit.steps_done ?? 0}/${t.edit.steps_total ?? "?"}`
+      : t.edit?.kind === "import_vocals"
+        ? "bringing in the vocals…"
+        : t.status === "queued"
+          ? "waiting…"
+          : t.status === "processing"
+            ? "splicing it in…"
+            : t.edit?.kind === "vocal"
+              ? `singing… ${t.edit.steps_done ?? 0}/${t.edit.steps_total ?? "?"}`
+              : t.edit?.kind === "beat_switch"
+                ? "making the new beat…"
+                : "repainting…";
+
+  // ---- the timeline ----
+  const W = total * barW;
+  const clipRow = (lane: string, h: number) => {
+    const muted = (base.muted ?? []).includes(lane);
+    const has = !!base.lanes?.[lane];
+    return (
+      <div className="tl-lane" data-lane={lane} style={{ width: W, height: h }}>
+        {has &&
+          arrangement.sections.map((s, i) => {
+            const a = firsts[i];
+            const b = a + s.bars - 1;
+            const hit = shown.start <= b && shown.end >= a;
+            const state = muted ? "muted" : hit ? (changing.includes(lane) ? "target" : "dim") : "";
+            const moving = ghost && ghost.lane === lane && hit;
+            return (
+              <div
+                key={`${s.id}-${i}`}
+                className={`clip ${state} ${moving ? "lifted" : ""}`}
+                style={{ left: (a - 1) * barW, width: s.bars * barW, ["--c" as string]: laneColor(lane) }}
+              >
+                <span className="clip-name">{laneName(lane, meta)}</span>
+                <Wave values={peaks?.lanes[lane]} color={laneColor(lane)} from={barFrac(map, p.bpm, a, dur0)} to={barFrac(map, p.bpm, b + 1, dur0)} />
+              </div>
+            );
+          })}
+        {ghost?.to === lane && (
+          <div className="clip ghost" style={{ left: (shown.start - 1) * barW, width: (shown.end - shown.start + 1) * barW, ["--c" as string]: laneColor(ghost.lane) }}>
+            <span className="clip-name">
+              Move bars {shown.start}–{shown.end} here
+            </span>
+          </div>
+        )}
+      </div>
+    );
+  };
+  const head = (lane: string, h: number, inGroup = false) => {
+    const db = plan.levels[lane as AnyLane] ?? 0;
+    const can = targetable(lane);
+    const on = changing.includes(lane);
+    return (
+      <div className={`tl-head ${inGroup ? "in-group" : ""}`} style={{ height: h }}>
+        <span className="tl-color" style={{ background: laneColor(lane) }} />
+        <div className="tl-name">
+          <span>{laneName(lane, meta)}</span>
+          <label className="tl-level" title={`${laneName(lane, meta)} level, ${db > 0 ? "+" : ""}${db} dB`}>
+            <input type="range" aria-label={`${laneName(lane, meta)} level`} min={-24} max={12} value={db} onChange={(e) => setLevel(lane, Number(e.target.value))} />
+            <span>{db > 0 ? "+" : ""}{db}</span>
+          </label>
         </div>
-        <p className="muted small history" aria-label="History">
-          {history.length <= 1
-            ? "No edits yet."
-            : history.map((t, i) => (
-                <span key={t.id} className={t.id === base.id ? "now" : ""}>
-                  {i > 0 && " → "}
-                  {t.edit ? `${t.edit.label} ${t.edit.start_bar}–${t.edit.end_bar}` : `Take ${t.number}`}
-                </span>
-              ))}
-          {base.edit && (
-            <button type="button" className="link" disabled={p.busy} onClick={undo}>
-              Undo {base.edit.label}
-            </button>
-          )}
-        </p>
-        {base.edit && <EditNotes t={base} />}
-        {pending.map((t) => (
-          <div key={t.id} className={`pending ${t.status}`} aria-live="polite">
-            <p className="small">
-              {t.status === "failed" ? (
-                <span className="bad">
-                  {t.edit?.label} failed: {t.error}
-                </span>
-              ) : (
-                <>
-                  <strong>{t.edit?.label}</strong>, {spanText(t)}:{" "}
-                  {t.edit?.kind === "rearrange"
-                    ? `smoothing the joins… ${t.edit.steps_done ?? 0}/${t.edit.steps_total ?? "?"}`
-                    : t.edit?.kind === "import_vocals"
-                    ? "bringing in the vocals…"
-                    : t.status === "queued"
-                    ? "waiting…"
-                    : t.status === "processing"
-                      ? "splicing it in…"
-                      : t.edit?.kind === "vocal"
-                        ? `singing… ${t.edit.steps_done ?? 0}/${t.edit.steps_total ?? "?"}`
-                        : t.edit?.kind === "beat_switch"
-                          ? "making the new beat…"
-                          : "repainting…"}
-                </>
-              )}
-              {t.status === "failed" && (
-                <button type="button" className="link" onClick={() => p.onDelete(t.id)}>
-                  Dismiss
+        <button
+          type="button"
+          className={`tl-target ${on ? "on" : ""}`}
+          aria-pressed={on}
+          aria-label={`Change ${laneName(lane, meta)}`}
+          title={can ? `Include ${laneName(lane, meta)} in the edit` : on ? `${preset.label} changes this track` : `${preset.label} does not change this track`}
+          disabled={!can}
+          onClick={() => target(lane)}
+        >
+          <Icon name="target" size={14} />
+        </button>
+      </div>
+    );
+  };
+  const row = (left: React.ReactNode, right: React.ReactNode, cls = "") => (
+    <div className={`tl-row ${cls}`}>
+      {left}
+      {right}
+    </div>
+  );
+  const ticks = Array.from({ length: total }, (_, i) => i + 1);
+  const every = barW >= 40 ? 1 : barW >= 22 ? 2 : 4;
+  const timeline = (
+    <div className="tl-scroll" ref={gridRef}>
+      <div className="tl" style={{ width: HEAD + W, ["--bw" as string]: `${barW}px`, ["--head" as string]: `${HEAD}px` }} onPointerDown={onDown} onPointerMove={onMoveP} onPointerUp={onUp} onPointerCancel={() => { dragRef.current = null; setGhost(null); }} onContextMenu={onContext}>
+        {row(
+          <div className="tl-head tl-rhead">Bar</div>,
+          <div className="tl-ruler" style={{ width: W }}>
+            {ticks.map((b) => (
+              <button
+                type="button"
+                key={b}
+                className={`tick ${(b - 1) % 4 === 0 ? "phrase" : ""}`}
+                style={{ left: (b - 1) * barW, width: barW }}
+                aria-label={`Play from bar ${b}`}
+                title={`Play from bar ${b}. Right-click: beat switch here`}
+                onClick={() => {
+                  seekBar(b);
+                  if (audioRef.current?.paused) playPause();
+                }}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  if (b > 1) openSwitch(b);
+                }}
+              >
+                {(b - 1) % every === 0 ? b : ""}
+              </button>
+            ))}
+            {switches.map((b) => (
+              <span key={b} className="pin" style={{ left: (b - 1) * barW }} title={`The beat switches at bar ${b}`}>
+                <Icon name="bolt" size={11} />
+              </span>
+            ))}
+          </div>,
+          "r-ruler",
+        )}
+        {row(
+          <div className="tl-head tl-rhead">Sections</div>,
+          <div className="tl-sections" style={{ width: W }}>
+            <SectionStrip
+              meta={meta}
+              sections={arrangement.sections}
+              barW={barW}
+              busy={p.busy}
+              smoothByDefault={!p.imported}
+              orderSlot={orderSlot}
+              onPick={pick}
+              onSaveMap={async (sections) => {
+                setNote(null);
+                try {
+                  const s = await api.setSections(p.songId, base.id, sections);
+                  p.onSong(s.takes);
+                } catch (e) {
+                  p.onError(e);
+                  throw e;
+                }
+              }}
+              onRearrange={async (order, smooth) => {
+                setNote(null);
+                try {
+                  const s = await api.rearrange(p.songId, base.id, { order, smooth });
+                  p.onSong(s.takes);
+                  setNote(smooth ? "Rebuilding the song in the new order, then smoothing each join." : "Rebuilt the song in the new order.");
+                } catch (e) {
+                  p.onError(e);
+                }
+              }}
+              onAdd={(after) => setAdding({ after, from: Math.max(0, after), fresh: true })}
+              onRemove={setRemoving}
+            />
+          </div>,
+          "r-sections",
+        )}
+        {row(
+          <div className="tl-head tl-rhead">Events</div>,
+          <div className="tl-events" style={{ width: W }}>
+            {plan.events.map((ev) => {
+              const [s, t] = span(ev);
+              return (
+                <button
+                  type="button"
+                  key={ev.id}
+                  className={`ev t-${ev.type}`}
+                  style={{ left: (Math.max(0, s) / 4) * barW, width: Math.max(((Math.min(t, total * 4) - Math.max(0, s)) / 4) * barW, 8) }}
+                  title={`${summary(ev, meta)} · bar ${ev.bar}. Events are set in Arrange.`}
+                  onClick={() => p.onGoArrange?.()}
+                >
+                  {summary(ev, meta)}
                 </button>
-              )}
-            </p>
-            {t.status !== "failed" && <div className="bar" aria-hidden />}
+              );
+            })}
+          </div>,
+          "r-events",
+        )}
+        {beatRows.map((l) => (
+          <div key={l} className="tl-row">
+            {head(l, BEAT_H)}
+            {clipRow(l, BEAT_H)}
           </div>
         ))}
-      </section>
-
-      <section className="panel">
-        <div className="row-head">
-          <Head title="Select bars" info={HELP.selectBars} />
-          <Seg
-            value={snap}
-            options={[
-              { id: "section", label: "Whole sections" },
-              { id: "bar", label: "Bars" },
-            ]}
-            onChange={(v) => {
-              setSnap(v);
-              setAnchor(null);
-            }}
-          />
-        </div>
-        <div className="gridwrap" ref={gridRef}>
-          <div className="grid" style={{ width: total * BAR_W + 86 + 12 }}>
-            <div className="g-row g-ruler">
-              <span className="g-label">Play from</span>
-              <div className="g-cells" style={{ width: total * BAR_W }}>
-                {Array.from({ length: total }, (_, i) => (
-                  <button
-                    type="button"
-                    key={i}
-                    className={`g-tick ${(i + 1) % 4 === 1 ? "phrase" : ""}`}
-                    style={{ width: BAR_W }}
-                    aria-label={`Play from bar ${i + 1}`}
-                    title={`Play from bar ${i + 1}`}
-                    onClick={() => {
-                      seekBar(i + 1);
-                      if (audioRef.current?.paused) playPause();
-                    }}
-                  >
-                    {(i + 1) % 4 === 1 ? i + 1 : ""}
-                  </button>
-                ))}
-                {showHead && <span className="playhead" style={{ left: (curBar - 1) * BAR_W }} />}
-              </div>
+        {row(
+          <div className="tl-head tl-group">
+            <span>Vocals</span>
+            <VocalsSwitch songId={p.songId} base={base} working={working} onSong={p.onSong} onError={p.onError} compact />
+          </div>,
+          <div className="tl-groupline" style={{ width: W }} />,
+          "r-group",
+        )}
+        {vocalIds.map((l) => (
+          <div key={l}>
+            <div className="tl-row">
+              {head(l, VOX_H, true)}
+              {clipRow(l, VOX_H)}
             </div>
-            <div className="g-row g-sections">
-              <span className="g-label">Sections</span>
-              <SectionStrip
-                meta={meta}
-                sections={arrangement.sections}
-                barW={BAR_W}
-                busy={p.busy}
-                smoothByDefault={!p.imported}
-                orderSlot={orderSlot}
-                onPick={pick}
-                onSaveMap={async (sections) => {
-                  setNote(null);
-                  try {
-                    const s = await api.setSections(p.songId, base.id, sections);
-                    p.onSong(s.takes);
-                  } catch (e) {
-                    p.onError(e);
-                    throw e;
-                  }
-                }}
-                onRearrange={async (order, smooth) => {
-                  setNote(null);
-                  try {
-                    const s = await api.rearrange(p.songId, base.id, { order, smooth });
-                    p.onSong(s.takes);
-                    setNote(smooth ? "Rebuilding the song in the new order, then smoothing each join." : "Rebuilt the song in the new order.");
-                  } catch (e) {
-                    p.onError(e);
-                  }
-                }}
-                onAdd={(after) => setAdding({ after, from: Math.max(0, after), fresh: true })}
-                onRemove={setRemoving}
-              />
-            </div>
-            {[
-              ...meta.arrangement.lanes,
-              ...extraLanes.map((k) => ({ id: k as AnyLane, label: laneName(k, meta) })),
-              ...vocalLanes.map((l) => ({ id: l.id as AnyLane, label: l.label })),
-            ].map((lane) => (
-              <div className="g-row g-lane" key={lane.id}>
-                <span className="g-label">{lane.label}</span>
-                <div className="g-cells" style={{ width: total * BAR_W }}>
-                  {Array.from({ length: total }, (_, i) => (
-                    <button
-                      type="button"
-                      key={i}
-                      className={`g-cell ${(i + 1) % 4 === 1 ? "phrase" : ""} ${inSel(i + 1) ? "sel" : ""} ${inSel(i + 1) && lanes.includes(lane.id) ? "target" : ""}`}
-                      style={{ width: BAR_W }}
-                      aria-label={`Studio ${lane.label}, bar ${i + 1}`}
-                      onClick={() => pick(i + 1)}
-                    />
-                  ))}
-                  {showHead && <span className="playhead" style={{ left: (curBar - 1) * BAR_W }} />}
+            {l === "lead" && (
+              <div className="tl-row r-lyrics">
+                <div className="tl-head in-group tl-rhead">
+                  <Icon name="text" size={12} /> Lyrics
+                </div>
+                <div className="tl-lyrics" style={{ width: W }}>
+                  {arrangement.sections.map((s, i) => {
+                    const words = (lyricsNow[s.id] ?? "").split("\n")[0];
+                    return (
+                      <button
+                        type="button"
+                        key={`${s.id}-${i}`}
+                        className="lyr-chip"
+                        style={{ left: (firsts[i] - 1) * barW, width: s.bars * barW }}
+                        title="Edit the lyrics"
+                        onClick={() => setTab("vocals")}
+                      >
+                        {words || <span className="muted">no lead</span>}
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
-            ))}
+            )}
           </div>
+        ))}
+        <div className="tl-sel" style={{ left: HEAD + (shown.start - 1) * barW, width: (shown.end - shown.start + 1) * barW }} aria-hidden>
+          <span>
+            {shown.start === shown.end ? shown.start : `${shown.start}–${shown.end}`}
+          </span>
         </div>
-        <div ref={setOrderSlot} />
-        <div className="row">
+        {pending
+          .filter((t) => t.status !== "failed" && t.edit)
+          .map((t) => (
+            <div
+              key={t.id}
+              className="tl-busy"
+              style={{ left: HEAD + ((t.edit?.start_bar ?? 1) - 1) * barW, width: Math.max(1, (t.edit?.end_bar ?? 1) - (t.edit?.start_bar ?? 1) + 1) * barW }}
+              aria-hidden
+            >
+              <span>
+                {t.edit?.label}: {pendingText(t)}
+              </span>
+            </div>
+          ))}
+        {showHead && <span className="tl-head-line" style={{ left: HEAD + (curBar - 1) * barW }} aria-hidden />}
+      </div>
+    </div>
+  );
+
+  // ---- the inspector ----
+  const groups = GROUPS.map((g) => ({ ...g, list: studio.presets.filter((x) => groupOf(x) === g.name) }));
+  const selectionTab = (
+    <div className="insp-body">
+      <div className="insp-sel">
+        <div>
+          <strong>{shown.start === shown.end ? `Bar ${shown.start}` : `Bars ${shown.start}–${shown.end}`}</strong>
+          <span className="muted small"> {selSec ? sectionLabel(selSec, meta) : ""} · {shown.end - shown.start + 1} bar{shown.end > shown.start ? "s" : ""}</span>
+        </div>
+        <div className="row tight">
           <Field label="From bar" info={HELP.fromBar}>
             <input type="number" aria-label="From bar" min={1} max={total} value={start} onChange={(e) => { setStart(Math.max(1, Math.min(total, Number(e.target.value) || 1))); setAnchor(null); }} />
           </Field>
@@ -705,24 +955,487 @@ export default function Studio(p: Props) {
             <input type="number" aria-label="To bar" min={start} max={total} value={end} onChange={(e) => { setEnd(Math.max(start, Math.min(total, Number(e.target.value) || start))); setAnchor(null); }} />
           </Field>
         </div>
-        {anchor !== null && <p className="muted small">Tap the last bar of the selection.</p>}
-        {adding && (
+        <p className="muted small">
+          Changes:{" "}
+          {changing.length ? changing.map((l) => laneName(l, meta)).join(", ") : preset.job === "instrument" ? "a new instrument track" : "the arrangement"}
+          {(preset.job === "repaint" || preset.job === "copy" || preset.job === "clear") && " · pick tracks with the target button on each track"}
+        </p>
+      </div>
+      {groups.map((g) => (
+        <div key={g.name} className="insp-group" role="group" aria-label={`${g.name} presets`}>
+          <div className="insp-label">{g.name}</div>
+          <div className="chips small-chips">
+            {g.list.map((x) => (
+              <button
+                key={x.id}
+                type="button"
+                aria-pressed={presetId === x.id}
+                className={presetId === x.id ? "on" : ""}
+                disabled={!x.available}
+                title={x.available ? x.help : `${x.help} ${x.label} ${x.why}.`}
+                onClick={() => setPresetId(x.id)}
+              >
+                {x.label}
+              </button>
+            ))}
+          </div>
+        </div>
+      ))}
+      <div className="insp-preset">
+        <div className="head">
+          <strong>{preset.label}</strong>
+          <Info about="the presets" text={[HELP.change, ...studio.presets.map((x) => `${x.label}. ${x.help}`)].join("\n")} />
+        </div>
+        <p className="muted small">{preset.help}</p>
+        <p className={`small ${typeof region === "string" ? "bad" : ""}`} aria-live="polite">
+          {typeof region === "string" ? region : `Will change ${regionText}${preset.job === "repaint" ? ` · the engine also hears ${studio.context_bars} bar of context on each side` : ""}.`}
+        </p>
+        {preset.job === "clear" && (
+          <Field label="Clear" info={HELP.clearLayer} hint="which layer">
+            <Seg value={lanes[0]} options={meta.vocals.layers} onChange={(id) => setLanes([id as AnyLane])} />
+          </Field>
+        )}
+        {preset.job === "repaint" && preset.id !== "free_text" && (
+          <Field label="Add to the request" hint="optional" info={HELP.describe}>
+            <textarea rows={2} aria-label="Add to the request" value={prompt} placeholder="e.g. more swing, less busy" onChange={(e) => setPrompt(e.target.value)} />
+          </Field>
+        )}
+        {preset.id === "free_text" && (
+          <Field label="Describe the change" hint="required" info={HELP.describe}>
+            <textarea rows={2} aria-label="Describe the change" value={prompt} placeholder="e.g. darker 808, more space in the drums" onChange={(e) => setPrompt(e.target.value)} />
+          </Field>
+        )}
+        {preset.job === "vocal" && (
+          <p className="muted small">
+            Every section the selection touches is made again for this layer, over the beat{preset.layer !== "lead" ? " and the lead" : ""}, in the song's one voice.
+          </p>
+        )}
+        {preset.job === "instrument" && (
+          <>
+            <Field label="Instrument" info={HELP.instrument} hint="it goes on a track of its own">
+              <select aria-label="Instrument to add" value={instrument} onChange={(e) => setInstrument(e.target.value)}>
+                {meta.instrument_groups.map((g) => (
+                  <optgroup key={g} label={g}>
+                    {meta.instruments
+                      .filter((i) => i.group === g)
+                      .map((i) => (
+                        <option key={i.id} value={i.id}>
+                          {i.label}
+                        </option>
+                      ))}
+                  </optgroup>
+                ))}
+              </select>
+            </Field>
+            <p className="muted small">It plays over the beat{base.lanes?.sample ? " and the sample" : ""} in the selected bars only.</p>
+          </>
+        )}
+        {preset.job === "copy" && (
+          <Field label="Copy from bar" info={HELP.copyFrom} hint={`${end - start + 1} bars, from where?`}>
+            <input type="number" aria-label="Copy from bar" min={1} max={total} value={copyFrom} onChange={(e) => setCopyFrom(Math.max(1, Number(e.target.value) || 1))} />
+          </Field>
+        )}
+      </div>
+      <div className="insp-foot">
+        <button type="button" className="primary big" disabled={typeof region === "string" || p.busy} onClick={() => void apply()}>
+          {p.busy && (preset.job === "repaint" || preset.job === "vocal" || preset.job === "instrument") ? "Applying…" : applyLabel}
+        </button>
+        <p className="muted small">Applies in place. Undo in the transport takes it back.</p>
+      </div>
+    </div>
+  );
+
+  const switchForm = (
+    <>
+      <p className="muted small">
+        A new beat from one bar on: another subgenre, key or tempo. It is a second generation joined on the bar line, so
+        the bars before it stay exactly as they are. Vocals, sample and instruments after the switch are made again.
+        {switches.length > 0 && ` This version already switches at bar ${switches.join(", ")}.`}
+      </p>
+      <div className="row">
+        <Field label="From bar" info={HELP.switchBar}>
+          <input type="number" aria-label="Switch from bar" min={2} max={total} value={sw.bar} onChange={(e) => setSw({ ...sw, bar: Math.max(2, Math.min(total, Number(e.target.value) || 2)) })} />
+        </Field>
+        <Field label="Subgenre" info={HELP.switchSubgenre}>
+          <select aria-label="Switch subgenre" value={sw.subgenre} onChange={(e) => {
+            const id = e.target.value;
+            const preset = id ? meta.presets[id] : null;
+            setSw({ ...sw, subgenre: id, bpm: preset ? String(preset.bpm) : "", key_root: "", key_colour: "" });
+          }}>
+            <option value="">Same</option>
+            {meta.subgenres.map((g) => (
+              <option key={g.id} value={g.id}>{g.label}</option>
+            ))}
+          </select>
+        </Field>
+        <Field label="BPM" info={HELP.switchBpm} hint="blank: unchanged">
+          <input type="number" aria-label="Switch BPM" min={60} max={200} value={sw.bpm} onChange={(e) => setSw({ ...sw, bpm: e.target.value })} />
+        </Field>
+      </div>
+      <div className="row">
+        <Field label="Key" info={HELP.switchKey}>
+          <select aria-label="Switch key" value={sw.key_root} onChange={(e) => setSw({ ...sw, key_root: e.target.value })}>
+            <option value="">Same</option>
+            {meta.key_roots.map((r) => (
+              <option key={r} value={r}>{r}</option>
+            ))}
+          </select>
+        </Field>
+        <Field label="Mood" info={HELP.switchMood}>
+          <select aria-label="Switch mood" value={sw.key_colour} onChange={(e) => setSw({ ...sw, key_colour: e.target.value })}>
+            <option value="">Same</option>
+            {meta.options.key_colour.map((k) => (
+              <option key={k.id} value={k.id}>{k.label}</option>
+            ))}
+          </select>
+        </Field>
+      </div>
+      <Field label="Extra words for the new beat" info={HELP.switchNotes} hint="optional">
+        <input type="text" aria-label="Switch notes" maxLength={300} value={sw.notes} onChange={(e) => setSw({ ...sw, notes: e.target.value })} />
+      </Field>
+      <button
+        type="button"
+        className="primary"
+        disabled={p.busy || (!sw.subgenre && !sw.bpm && !sw.key_root && !sw.key_colour)}
+        onClick={() => {
+          setSwitchOpen(false);
+          void doSwitch();
+        }}
+      >
+        Switch the beat at bar {sw.bar}
+      </button>
+    </>
+  );
+
+  const historyList = (
+    <>
+      <div className="history hist" aria-label="History">
+        {history.map((t, i) => (
+          <span key={t.id} className={`hist-card ${t.id === base.id ? "now" : ""}`}>
+            {i > 0 && (
+              <span className="hist-arrow" aria-hidden>
+                <Icon name="chev" size={12} />
+              </span>
+            )}
+            <strong>{t.edit ? `${t.edit.label} ${t.edit.start_bar}–${t.edit.end_bar}` : `Take ${t.number}`}</strong>
+            <small className="muted">{t.id === base.id ? "now" : t.edit ? "edit" : "the song take"}</small>
+          </span>
+        ))}
+      </div>
+      {pending.length > 0 && (
+        <div className="hist">
+          {pending.map((t) => (
+            <span key={t.id} className={`hist-card run ${t.status}`}>
+              <strong>{t.edit?.label}</strong>
+              <small className="muted">{t.status === "failed" ? `failed: ${t.error}` : `${spanText(t)} · ${pendingText(t)}`}</small>
+            </span>
+          ))}
+        </div>
+      )}
+      {base.edit && <EditNotes t={base} />}
+    </>
+  );
+
+  const songTab = (
+    <div className="insp-body">
+      <section className="insp-block">
+        <div className="row-head">
+          <Head title="Song" info={HELP.versionToEdit} />
+        </div>
+        {tips.length > 1 && (
+          <select aria-label="Song take to edit" value={base.id} onChange={(e) => setRootId(e.target.value)}>
+            {tips.map((t) => (
+              <option key={t.id} value={t.id}>
+                {songName(t)}
+              </option>
+            ))}
+          </select>
+        )}
+        <p className="muted small">{songName(base)}. Every edit applies in place; History shows them and Undo takes the last one back.</p>
+      </section>
+      <section className="insp-block">
+        <Head title="Beat switch" info={HELP.beatSwitch} />
+        {switchForm}
+      </section>
+      {hasVocalLanes && (
+        <section className="insp-block">
+          <Head title="Move vocals between lanes" info={HELP.moveVocals} />
+          <p className="muted small">
+            Moves what is in the selected bars ({regionText}) from one vocal lane to another, no AI. Dragging a vocal clip up or down does the same.
+          </p>
+          <div className="row">
+            <Field label="From" info={HELP.moveFrom}>
+              <select aria-label="Move from lane" value={moveFrom} onChange={(e) => setMoveFrom(e.target.value as VocalLane)}>
+                {vocalIds.filter((l) => base.lanes?.[l]).map((l) => (
+                  <option key={l} value={l}>{laneName(l, meta)}</option>
+                ))}
+              </select>
+            </Field>
+            <Field label="To" info={HELP.moveTo}>
+              <select aria-label="Move to lane" value={moveTo} onChange={(e) => setMoveTo(e.target.value as VocalLane)}>
+                {vocalIds.map((l) => (
+                  <option key={l} value={l}>{laneName(l, meta)}</option>
+                ))}
+              </select>
+            </Field>
+          </div>
+          <button type="button" disabled={p.busy || moveFrom === moveTo || typeof region === "string"} onClick={() => void doMove()}>
+            Move {regionText}
+          </button>
+        </section>
+      )}
+    </div>
+  );
+
+  return (
+    <div className="stage studio">
+      <div className="toolbar transport" role="group" aria-label="Song player">
+        <audio
+          ref={audioRef}
+          preload="auto"
+          src={api.audioUrl(p.songId, base.id, audioVersion)}
+          onLoadedMetadata={(e) => {
+            const el = e.currentTarget;
+            setDur(el.duration || 0);
+            if (posRef.current > 0 && posRef.current < el.duration) el.currentTime = posRef.current;
+            else setPos(0);
+            if (resumeRef.current) void el.play().catch(() => undefined);
+            resumeRef.current = false;
+          }}
+          onPlay={() => setPlaying(true)}
+          onPause={() => setPlaying(false)}
+          onEnded={() => setPlaying(false)}
+          onSeeked={(e) => setPos(e.currentTarget.currentTime)}
+        />
+        <div className="t-buttons">
+          <button type="button" aria-label="Previous section" title="Previous section (Shift+←)" onClick={prevSection}>
+            <Icon name="prev" />
+          </button>
+          <button type="button" aria-label="Back one bar" title="Back one bar (←)" onClick={backBar}>
+            <Icon name="back" />
+          </button>
+          <button type="button" className="t-play" aria-label={playing ? "Pause song" : "Play song"} title={`${playing ? "Pause" : "Play"} (Space)`} onClick={playPause}>
+            <Icon name={playing ? "pause" : "play"} size={18} />
+          </button>
+          <button type="button" aria-label="Forward one bar" title="Forward one bar (→)" onClick={fwdBar}>
+            <Icon name="fwd" />
+          </button>
+          <button type="button" aria-label="Next section" title="Next section (Shift+→)" onClick={nextSection}>
+            <Icon name="next" />
+          </button>
+          <button type="button" className={`t-loop ${loopSel ? "on" : ""}`} aria-pressed={loopSel} aria-label={`Loop ${regionText}`} title={`Loop ${regionText}`} onClick={() => setLoopSel(!loopSel)}>
+            <Icon name="loop" />
+          </button>
+        </div>
+        <div className="lcd" aria-live="off">
+          <div className="lcd-bar">
+            <span>Bar</span>
+            <strong>{Math.floor(curBar)}</strong>
+          </div>
+          <div>
+            <span>Time</span>
+            <strong>
+              {clock(pos)} / {clock(dur)}
+            </strong>
+          </div>
+          <div>
+            <span>Tempo</span>
+            <strong>{Math.round(base.tempo_map?.slice().reverse().find(([b]) => b <= curBar)?.[1] ?? p.bpm)}</strong>
+          </div>
+          {p.keyName && (
+            <div>
+              <span>Key</span>
+              <strong>{p.keyName}</strong>
+            </div>
+          )}
+          <div className="lcd-where">
+            <span>Section</span>
+            <strong>{hereLabel}</strong>
+          </div>
+        </div>
+        <input type="range" className="t-seek" aria-label="Position in the song" min={0} max={dur || 0} step={0.01} value={Math.min(pos, dur || 0)} onChange={(e) => seekS(Number(e.target.value))} />
+        <div className="t-snap">
+          <span className="muted small">Snap</span>
+          <Seg
+            value={snap}
+            options={[
+              { id: "section", label: "Sections" },
+              { id: "bar", label: "Bars" },
+            ]}
+            onChange={(v) => {
+              setSnap(v);
+              setAnchor(null);
+            }}
+          />
+          <Info about="selecting bars" text={HELP.selectBars} />
+        </div>
+        <div className="t-zoom">
+          <button type="button" aria-label="Zoom out" title="Zoom out" onClick={fit.zoomOut}>
+            <Icon name="zoomOut" />
+          </button>
+          <button type="button" aria-label="Zoom in" title="Zoom in" onClick={fit.zoomIn}>
+            <Icon name="zoomIn" />
+          </button>
+          {!fit.fitted && (
+            <button type="button" className="link small" onClick={fit.fit}>
+              Fit
+            </button>
+          )}
+        </div>
+        <span className="spacer" />
+        <button type="button" className="t-undo" disabled={!base.edit || p.busy} onClick={undo} title={base.edit ? `Undo ${base.edit.label}, ${spanText(base)}` : "Nothing to undo"}>
+          <Icon name="undo" /> {base.edit ? `Undo ${base.edit.label}` : "Undo"}
+        </button>
+        <button type="button" className={`t-hist ${histOpen ? "on" : ""}`} aria-pressed={histOpen} onClick={() => setHistOpen(!histOpen)}>
+          <Icon name="history" /> History
+        </button>
+      </div>
+
+      {(working || failed.length > 0 || anchor !== null || note) && (
+        <div className="notices" aria-live="polite">
+          {note && (
+            <p className="check ok small note-line">
+              {note}{" "}
+              <button type="button" className="link" onClick={() => setNote(null)}>
+                OK
+              </button>
+            </p>
+          )}
+          {pending.map((t) => (
+            <div key={t.id} className={`pending ${t.status}`}>
+              <p className="small">
+                {t.status === "failed" ? (
+                  <span className="bad">
+                    {t.edit?.label} failed: {t.error}
+                  </span>
+                ) : (
+                  <>
+                    <strong>{t.edit?.label}</strong>, {spanText(t)}: {pendingText(t)}
+                  </>
+                )}
+                {t.status === "failed" && (
+                  <button type="button" className="link" onClick={() => p.onDelete(t.id)}>
+                    Dismiss
+                  </button>
+                )}
+              </p>
+              {t.status !== "failed" && <div className="bar" aria-hidden />}
+            </div>
+          ))}
+          {anchor !== null && <p className="muted small">Tap the last bar of the selection.</p>}
+        </div>
+      )}
+      <div ref={setOrderSlot} className="order-slot" />
+
+      <div className="stage-body">
+        <div className="tl-wrap" ref={fit.ref}>
+          {timeline}
+          {histOpen && (
+            <div className="drawer" role="region" aria-label="History of edits">
+              <div className="row-head">
+                <Head title="History" info={HELP.versionToEdit} />
+                <span className="muted small">{songName(base)}</span>
+                <span className="spacer" />
+                <button type="button" className="link" onClick={() => setHistOpen(false)}>
+                  Close
+                </button>
+              </div>
+              {historyList}
+            </div>
+          )}
+        </div>
+        <aside className="inspector" aria-label="Inspector">
+          <div className="insp-tabs" role="tablist" aria-label="Inspector">
+            {(
+              [
+                ["selection", "Selection"],
+                ["vocals", "Vocals"],
+                ["song", "Song"],
+              ] as [Tab, string][]
+            ).map(([id, label]) => (
+              <button key={id} type="button" role="tab" aria-selected={tab === id} className={tab === id ? "on" : ""} onClick={() => setTab(id)}>
+                {label}
+              </button>
+            ))}
+          </div>
+          {tab === "selection" && selectionTab}
+          {tab === "vocals" && (
+            <div className="insp-body">
+              <StudioVocals songId={p.songId} meta={meta} base={base} sections={arrangement.sections} busy={p.busy} working={working} onSong={p.onSong} onError={p.onError} />
+              <BringInVocals songId={p.songId} meta={meta} base={base} total={total} assets={p.assets} busy={p.busy} working={working} onUpload={p.onUpload} onSong={p.onSong} onError={p.onError} />
+            </div>
+          )}
+          {tab === "song" && songTab}
+        </aside>
+      </div>
+
+      <form
+        className="promptbar"
+        onSubmit={(e) => {
+          e.preventDefault();
+          const text = ask.trim();
+          const free = studio.presets.find((x) => x.id === "free_text");
+          if (!text || !free) return;
+          void apply({ preset: free, prompt: text });
+        }}
+      >
+        <label htmlFor="describe-it">Describe it</label>
+        <input
+          id="describe-it"
+          ref={askRef}
+          type="text"
+          maxLength={500}
+          value={ask}
+          placeholder={`Describe a change to ${regionText}…`}
+          onChange={(e) => setAsk(e.target.value)}
+        />
+        <button type="submit" className="primary" disabled={p.busy || !ask.trim()}>
+          <Icon name="send" size={14} /> Repaint
+        </button>
+      </form>
+
+      {menu && <ContextMenu x={menu.x} y={menu.y} label="Selection actions" items={menuItems()} onClose={() => setMenu(null)} />}
+      {switchOpen && (
+        <Dialog title={`Beat switch from bar ${sw.bar}`} onClose={() => setSwitchOpen(false)}>
+          {switchForm}
+        </Dialog>
+      )}
+      {moveAsk && (
+        <Dialog title="Move vocals" onClose={() => setMoveAsk(null)}>
+          <p>
+            Move what is on <strong>{laneName(moveAsk.from, meta)}</strong> in {regionText} to <strong>{laneName(moveAsk.to, meta)}</strong>? No AI; Undo takes it back.
+          </p>
+          <div className="actions">
+            <button
+              type="button"
+              className="primary"
+              disabled={p.busy}
+              onClick={() => {
+                const m = moveAsk;
+                setMoveAsk(null);
+                void doMove(m.from, m.to);
+              }}
+            >
+              Move {regionText}
+            </button>
+            <button type="button" onClick={() => setMoveAsk(null)}>
+              Cancel
+            </button>
+          </div>
+        </Dialog>
+      )}
+      {adding && (
+        <Dialog title={`Add a section ${addedWhere}`} onClose={() => setAdding(null)}>
           <div className="add-section" role="group" aria-label="Add a section">
             <p className="small">
-              <strong>Add a section {addedWhere}</strong>: the song gets {addedBars} bars
-              longer ({total} → {total + addedBars}).
+              The song gets {addedBars} bars longer ({total} → {total + addedBars}).
             </p>
             <div className="row">
               <Field label="Like" info={HELP.addSection}>
-                <select
-                  aria-label="Section to model it on"
-                  value={adding.from}
-                  onChange={(e) => setAdding({ ...adding, from: Number(e.target.value) })}
-                >
+                <select aria-label="Section to model it on" value={adding.from} onChange={(e) => setAdding({ ...adding, from: Number(e.target.value) })}>
                   {arrangement.sections.map((s, k) => (
                     <option key={`${s.id}-${k}`} value={k}>
-                      {sectionLabel(s, meta)}, bars {arrangement.sections.slice(0, k).reduce((n, x) => n + x.bars, 1)}–
-                      {arrangement.sections.slice(0, k + 1).reduce((n, x) => n + x.bars, 0)} ({s.bars} bars)
+                      {sectionLabel(s, meta)}, bars {firsts[k]}–{firsts[k] + s.bars - 1} ({s.bars} bars)
                     </option>
                   ))}
                 </select>
@@ -755,285 +1468,18 @@ export default function Studio(p: Props) {
               <p className="small bad">New music is at most {studio.max_region_bars} bars at a time; pick a shorter section or a repeat.</p>
             )}
           </div>
-        )}
-      </section>
-
-      <section className="panel">
-        <Head
-          title="What to change"
-          info={[HELP.change, ...studio.presets.map((x) => `${x.label}. ${x.help}`)].join("\n")}
-        />
-        <div className="chips" role="group" aria-label="Presets">
-          {studio.presets.map((x) => (
-            <button
-              key={x.id}
-              type="button"
-              aria-pressed={presetId === x.id}
-              className={presetId === x.id ? "on" : ""}
-              disabled={!x.available}
-              title={x.available ? x.help : `${x.help} ${x.label} ${x.why}.`}
-              onClick={() => setPresetId(x.id)}
-            >
-              {x.label}
-            </button>
-          ))}
-        </div>
-        <p className="muted small">{preset.help}</p>
-        <p className={`small ${typeof region === "string" ? "bad" : ""}`} aria-live="polite">
-          {typeof region === "string" ? region : `Will change ${regionText}${preset.job === "repaint" ? ` · the engine also hears ${studio.context_bars} bar of context on each side` : ""}.`}
-        </p>
-        {preset.job === "clear" && (
-          <Field label="Clear" info={HELP.clearLayer} hint="which layer">
-            <Seg value={lanes[0]} options={meta.vocals.layers} onChange={(id) => setLanes([id as AnyLane])} />
-          </Field>
-        )}
-        {preset.job !== "event" && preset.job !== "vocal" && preset.job !== "clear" && preset.job !== "instrument" && (
-          <Field label="Change" info={HELP.lanes} hint="what to change in the selection">
-            <div className="chips">
-              {meta.arrangement.lanes.map((l) => (
-                <button key={l.id} type="button" aria-pressed={lanes.includes(l.id)} className={lanes.includes(l.id) ? "on" : ""} onClick={() => toggleLane(l.id)}>
-                  {l.label}
-                </button>
-              ))}
-            </div>
-          </Field>
-        )}
-        {preset.job === "repaint" && (
-          <>
-            <Field label={preset.id === "free_text" ? "Describe the change" : "Add to the request"} hint={preset.id === "free_text" ? "required" : "optional"} info={HELP.describe}>
-              <textarea
-                rows={2}
-                aria-label="Describe the change"
-                value={prompt}
-                placeholder={preset.id === "free_text" ? "e.g. darker 808, more space in the drums" : "e.g. more swing, less busy"}
-                onChange={(e) => setPrompt(e.target.value)}
-              />
-            </Field>
-          </>
-        )}
-        {preset.job === "vocal" && (
-          <>
-            <p className="muted small">
-              Every section the selection touches is made again for this layer, over the beat{preset.layer !== "lead" ? " and the lead" : ""}, in the song's one voice.
-            </p>
-          </>
-        )}
-        {preset.job === "instrument" && (
-          <>
-            <Field label="Instrument" info={HELP.instrument} hint="it goes on a lane of its own">
-              <select aria-label="Instrument to add" value={instrument} onChange={(e) => setInstrument(e.target.value)}>
-                {meta.instrument_groups.map((g) => (
-                  <optgroup key={g} label={g}>
-                    {meta.instruments
-                      .filter((i) => i.group === g)
-                      .map((i) => (
-                        <option key={i.id} value={i.id}>
-                          {i.label}
-                        </option>
-                      ))}
-                  </optgroup>
-                ))}
-              </select>
-            </Field>
-            <p className="muted small">It plays over the beat{base.lanes?.sample ? " and the sample" : ""} in the selected bars only.</p>
-          </>
-        )}
-        {preset.job === "copy" && (
-          <Field label="Copy from bar" info={HELP.copyFrom} hint={`${end - start + 1} bars, from where?`}>
-            <input type="number" aria-label="Copy from bar" min={1} max={total} value={copyFrom} onChange={(e) => setCopyFrom(Math.max(1, Number(e.target.value) || 1))} />
-          </Field>
-        )}
-        <button type="button" className="primary big" disabled={typeof region === "string" || p.busy} onClick={() => void apply()}>
-          {p.busy && (preset.job === "repaint" || preset.job === "vocal" || preset.job === "instrument") ? "Applying…" : applyLabel}
-        </button>
-        {note && <p className="check ok">{note}</p>}
-      </section>
-
-      <StudioVocals
-        songId={p.songId}
-        meta={meta}
-        base={base}
-        sections={arrangement.sections}
-        busy={p.busy}
-        working={pending.some((t) => t.status !== "failed")}
-        onSong={p.onSong}
-        onError={p.onError}
-      />
-
-      <BringInVocals
-        songId={p.songId}
-        meta={meta}
-        base={base}
-        total={total}
-        assets={p.assets}
-        busy={p.busy}
-        working={pending.some((t) => t.status !== "failed")}
-        onUpload={p.onUpload}
-        onSong={p.onSong}
-        onError={p.onError}
-      />
-
-      <section className="panel">
-        <Head title="Beat switch" info={HELP.beatSwitch} />
-        <p className="muted small">
-          A new beat from one bar on: another subgenre, key or tempo. It is a second generation joined on the bar line, so
-          the bars before it stay exactly as they are. Vocals, sample and instruments after the switch are made again.
-          {switches.length > 0 && ` This version already switches at bar ${switches.join(", ")}.`}
-        </p>
-        <div className="row">
-          <Field label="From bar" info={HELP.switchBar}>
-            <input type="number" aria-label="Switch from bar" min={2} max={total} value={sw.bar} onChange={(e) => setSw({ ...sw, bar: Math.max(2, Math.min(total, Number(e.target.value) || 2)) })} />
-          </Field>
-          <Field label="Subgenre" info={HELP.switchSubgenre}>
-            <select aria-label="Switch subgenre" value={sw.subgenre} onChange={(e) => {
-              const id = e.target.value;
-              const preset = id ? meta.presets[id] : null;
-              setSw({ ...sw, subgenre: id, bpm: preset ? String(preset.bpm) : "", key_root: "", key_colour: "" });
-            }}>
-              <option value="">Same</option>
-              {meta.subgenres.map((g) => (
-                <option key={g.id} value={g.id}>{g.label}</option>
-              ))}
-            </select>
-          </Field>
-          <Field label="BPM" info={HELP.switchBpm} hint="blank: unchanged">
-            <input type="number" aria-label="Switch BPM" min={60} max={200} value={sw.bpm} onChange={(e) => setSw({ ...sw, bpm: e.target.value })} />
-          </Field>
-        </div>
-        <div className="row">
-          <Field label="Key" info={HELP.switchKey}>
-            <select aria-label="Switch key" value={sw.key_root} onChange={(e) => setSw({ ...sw, key_root: e.target.value })}>
-              <option value="">Same</option>
-              {meta.key_roots.map((r) => (
-                <option key={r} value={r}>{r}</option>
-              ))}
-            </select>
-          </Field>
-          <Field label="Mood" info={HELP.switchMood}>
-            <select aria-label="Switch mood" value={sw.key_colour} onChange={(e) => setSw({ ...sw, key_colour: e.target.value })}>
-              <option value="">Same</option>
-              {meta.options.key_colour.map((k) => (
-                <option key={k.id} value={k.id}>{k.label}</option>
-              ))}
-            </select>
-          </Field>
-        </div>
-        <Field label="Extra words for the new beat" info={HELP.switchNotes} hint="optional">
-          <input type="text" aria-label="Switch notes" maxLength={300} value={sw.notes} onChange={(e) => setSw({ ...sw, notes: e.target.value })} />
-        </Field>
-        <button type="button" disabled={p.busy || (!sw.subgenre && !sw.bpm && !sw.key_root && !sw.key_colour)} onClick={() => void doSwitch()}>
-          Switch the beat at bar {sw.bar}
-        </button>
-      </section>
-
-      {hasVocalLanes && (
-        <section className="panel">
-          <Head title="Move vocals between lanes" info={HELP.moveVocals} />
-          <p className="muted small">
-            Moves what is in the selected bars ({regionText}) from one vocal lane to another, no AI. Use it to put backing from a draft on Vocalisms.
-          </p>
-          <div className="row">
-            <Field label="From" info={HELP.moveFrom}>
-              <select aria-label="Move from lane" value={moveFrom} onChange={(e) => setMoveFrom(e.target.value as VocalLane)}>
-                {(["lead", "adlibs", "vocalisms"] as VocalLane[]).filter((l) => base.lanes?.[l]).map((l) => (
-                  <option key={l} value={l}>{laneName(l, meta)}</option>
-                ))}
-              </select>
-            </Field>
-            <Field label="To" info={HELP.moveTo}>
-              <select aria-label="Move to lane" value={moveTo} onChange={(e) => setMoveTo(e.target.value as VocalLane)}>
-                {(["lead", "adlibs", "vocalisms"] as VocalLane[]).map((l) => (
-                  <option key={l} value={l}>{laneName(l, meta)}</option>
-                ))}
-              </select>
-            </Field>
-          </div>
-          <button type="button" disabled={p.busy || moveFrom === moveTo || typeof region === "string"} onClick={() => void doMove()}>
-            Move {regionText}
-          </button>
-        </section>
+        </Dialog>
       )}
-
       {removing !== null && arrangement.sections[removing] && (
-        <Confirm
-          title="Remove this section?"
-          yes="Remove"
-          onYes={() => void removeSection(removing)}
-          onNo={() => setRemoving(null)}
-        >
+        <Confirm title="Remove this section?" yes="Remove" onYes={() => void removeSection(removing)} onNo={() => setRemoving(null)}>
           <p>
             The <strong>{sectionWhat(removing)}</strong> comes out of the song, which gets {arrangement.sections[removing].bars} bars
             shorter ({total} → {total - arrangement.sections[removing].bars}).{" "}
             {p.imported ? "The two sides are joined with a short crossfade." : "The join is smoothed."}
           </p>
-          <p className="muted">Undo under Song brings it back.</p>
+          <p className="muted">Undo in the transport brings it back.</p>
         </Confirm>
       )}
-      <div className="transport" role="group" aria-label="Song player">
-        <audio
-          ref={audioRef}
-          preload="auto"
-          src={api.audioUrl(p.songId, base.id, audioVersion)}
-          onLoadedMetadata={(e) => {
-            const el = e.currentTarget;
-            setDur(el.duration || 0);
-            if (posRef.current > 0 && posRef.current < el.duration) el.currentTime = posRef.current;
-            else setPos(0);
-            if (resumeRef.current) void el.play().catch(() => undefined);
-            resumeRef.current = false;
-          }}
-          onPlay={() => setPlaying(true)}
-          onPause={() => setPlaying(false)}
-          onEnded={() => setPlaying(false)}
-          onSeeked={(e) => setPos(e.currentTarget.currentTime)}
-        />
-        <div className="t-buttons">
-          <button type="button" aria-label="Previous section" title="Previous section (Shift+←)" onClick={prevSection}>
-            <Icon name="prev" />
-          </button>
-          <button type="button" aria-label="Back one bar" title="Back one bar (←)" onClick={backBar}>
-            <Icon name="back" />
-          </button>
-          <button
-            type="button"
-            className="primary t-play"
-            aria-label={playing ? "Pause song" : "Play song"}
-            title={`${playing ? "Pause" : "Play"} (Space)`}
-            onClick={playPause}
-          >
-            <Icon name={playing ? "pause" : "play"} />
-          </button>
-          <button type="button" aria-label="Forward one bar" title="Forward one bar (→)" onClick={fwdBar}>
-            <Icon name="fwd" />
-          </button>
-          <button type="button" aria-label="Next section" title="Next section (Shift+→)" onClick={nextSection}>
-            <Icon name="next" />
-          </button>
-        </div>
-        <div className="t-where" aria-live="off">
-          <strong>Bar {Math.floor(curBar)}</strong>
-          <span className="muted small">{hereLabel}</span>
-        </div>
-        <input
-          type="range"
-          className="t-seek"
-          aria-label="Position in the song"
-          min={0}
-          max={dur || 0}
-          step={0.01}
-          value={Math.min(pos, dur || 0)}
-          onChange={(e) => seekS(Number(e.target.value))}
-        />
-        <span className="muted small t-time">
-          {clock(pos)} / {clock(dur)}
-        </span>
-        <label className="muted small t-loop">
-          <input type="checkbox" checked={loopSel} onChange={(e) => setLoopSel(e.target.checked)} /> Loop {regionText}
-        </label>
-        <span className="muted small t-ver" title="The player plays the song as it is now, with every edit">
-          {songName(base)}
-        </span>
-      </div>
     </div>
   );
 }

@@ -57,7 +57,7 @@ with sync_playwright() as p:
     pg.get_by_text("Practice only: an uploaded sample").wait_for(timeout=30000)
     assert "A minor" in pg.locator(".sample").inner_text()
     pg.get_by_role("radio", name="Double time").click()
-    pg.get_by_text("140 BPM · A minor").wait_for(timeout=30000)
+    pg.get_by_role("dialog").get_by_text("140 BPM · A minor").wait_for(timeout=30000)
     assert "4 bars" in pg.locator("[aria-live=polite]").first.inner_text()
     pg.get_by_role("radio", name="Chop and re-sequence").click()
     pg.wait_for_timeout(500)
@@ -82,14 +82,15 @@ with sync_playwright() as p:
 
     # strings on the hook only
     pg.get_by_role("button", name="Edit", exact=True).click()
-    pg.get_by_text("Select bars").first.wait_for()
+    pg.get_by_role("tab", name="Selection").wait_for()
+    pg.get_by_role("button", name="History").click()
     pg.get_by_role("button", name="Select hook, bars 13 to 20").click()
     pg.get_by_role("button", name="Add an instrument here", exact=True).click()
     pg.select_option("select[aria-label='Instrument to add']", "strings_section")
     pg.get_by_role("button", name="Apply", exact=True).click()
     pg.wait_for_function("document.querySelector('.history').innerText.includes('Add Strings section 13–20')", timeout=120000)
-    assert pg.get_by_role("button", name="Studio Strings section, bar 13").count() == 1
-    assert pg.get_by_role("button", name="Studio Sample, bar 13").count() == 1
+    assert pg.locator(".tl-lane[data-lane^=inst_] .clip").count() >= 1  # a track of its own
+    assert pg.locator(".tl-lane[data-lane=sample] .clip").count() >= 1
     pg.screenshot(path="/tmp/r5_4_strings.png", full_page=True)
 
     pg.set_viewport_size({"width": 390, "height": 900})

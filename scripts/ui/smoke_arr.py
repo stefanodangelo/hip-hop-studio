@@ -18,10 +18,10 @@ with sync_playwright() as p:
     pg.get_by_role("dialog").get_by_role("button", name="Close").click()
     pg.get_by_role("button", name="Arrange", exact=True).click()
     # default 64 bar layout
-    assert "64 bars" in pg.locator(".panel").first.inner_text()
+    assert "64 bars" in pg.locator(".stage.arrange .toolbar").inner_text()
     pg.select_option("select[aria-label='Start from a layout']", "loop_16")
     pg.wait_for_timeout(300)
-    assert "16 bars" in pg.locator(".panel").first.inner_text()
+    assert "16 bars" in pg.locator(".stage.arrange .toolbar").inner_text()
     pg.screenshot(path="/tmp/a1_layout.png")
 
     # beat stop on bar 9
@@ -54,7 +54,7 @@ with sync_playwright() as p:
     pg.reload()
     pg.get_by_role("button", name="Arrange", exact=True).click()
     pg.get_by_role("button", name="Filter in · 2 bars at bar 1").first.wait_for()
-    n = pg.locator(".g-event").count()
+    n = pg.locator(".ev-lane .ev").count()
     assert n == 5, n  # stop in two lanes, riser, filter, tag
 
     # make the song
@@ -96,6 +96,7 @@ with sync_playwright() as p:
     assert np.abs(data2[int(8 * bar) + 400 : int(10 * bar) - 400]).max() > 0.01
 
     # stale warning after changing sections
+    pg.get_by_role("tab", name="Section").click()
     pg.select_option("select[aria-label='Section 1 type']", "intro")
     pg.wait_for_timeout(900)
     assert "sections changed" in pg.locator(".take").first.inner_text()

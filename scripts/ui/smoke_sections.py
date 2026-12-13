@@ -36,13 +36,16 @@ with sync_playwright() as p:
     )
     pg.get_by_role("button", name="Edit", exact=True).click()
     pg.get_by_role("button", name="Select intro, bars 1 to 4").wait_for()
+    pg.get_by_role("button", name="History").click()
+    # the timeline fits the bars to the window: read the bar width it chose
+    BAR_W = float(pg.evaluate("parseFloat(getComputedStyle(document.querySelector('.tl')).getPropertyValue('--bw'))"))
     assert pg.get_by_role("region", name="Sections").count() == 0  # no separate panel any more
 
     # the intro really runs 8 bars: drag the line after it 4 bars right, from the + in its middle
     drag(pg, pg.get_by_role("separator", name="Line between Intro and Verse, bar 5"), 4 * BAR_W)
     pg.get_by_role("button", name="Select verse, bars 9 to 12").wait_for()
     assert pg.get_by_role("group", name="Add a section").count() == 0  # a drag is not a tap on +
-    assert pg.locator(".history > span").count() == 0  # no new version: only the map changed
+    assert pg.locator(".history > span").count() == 1  # still just the take: only the map changed
 
     # the arrow keys move a focused line a bar at a time
     pg.get_by_role("separator", name="Line between Verse and Hook, bar 13").focus()
@@ -78,7 +81,7 @@ with sync_playwright() as p:
     line.hover()
     pg.wait_for_timeout(250)
     assert add.evaluate(opacity) == "1"
-    grid = pg.locator(".gridwrap").bounding_box()
+    grid = pg.locator(".tl-scroll").bounding_box()
     pg.screenshot(path="/tmp/sec2b_plus.png", clip={"x": grid["x"], "y": grid["y"] - 10, "width": grid["width"], "height": 130})
     add.click()
     form = pg.get_by_role("group", name="Add a section")
@@ -91,7 +94,7 @@ with sync_playwright() as p:
 
     # − on the new hook asks first; Cancel keeps it, Remove takes it out
     pg.get_by_role("button", name="Select hook, bars 17 to 24").hover()
-    grid = pg.locator(".gridwrap").bounding_box()
+    grid = pg.locator(".tl-scroll").bounding_box()
     pg.screenshot(path="/tmp/sec3b_minus.png", clip={"x": grid["x"], "y": grid["y"] - 10, "width": grid["width"], "height": 130})
     pg.get_by_role("button", name="Remove Hook at bar 17").click()
     ask = pg.get_by_role("alertdialog", name="Remove this section?")

@@ -58,6 +58,7 @@ from .songrender import ASSET_LIMITS, SongRenderer
 from .studio import MAX_REGION_BARS, PRESET_BY_ID, StudioService, preset_summary
 from .vocal_import import VocalImportService
 from .vocals import LAYER_LABEL, LAYERS, MAX_VOCAL_BARS, Overrides, VocalService, ready
+from .waveform import peaks
 
 OPTIONS: dict[str, list[dict[str, str]]] = {
     "feel": [
@@ -642,6 +643,22 @@ def build_router(
                 "Use a generated sample for a release. General information, not legal advice."
             )
         return json.dumps(data, indent=2)
+
+    @router.get("/projects/{song_id}/takes/{take_id}/peaks")
+    def take_peaks(song_id: str, take_id: str, n: int = 600) -> dict[str, Any]:
+        """Waveform outlines for the timeline: the take's own audio and each of its lanes."""
+        song = guard(lambda: store.load(song_id))
+        take = guard(lambda: song.take(take_id))
+        if take.status != "ok" or not take.file:
+            raise HTTPException(409, "this take has no audio yet")
+        n = max(50, min(4000, n))
+
+        def one(rel: str) -> list[float] | None:
+            path = guard(lambda: store.resolve_file(song_id, rel))
+            return peaks(path, n) if path.is_file() else None
+
+        lanes = {k: v for k, v in ((k, one(rel)) for k, rel in (take.lanes or {}).items()) if v}
+        return {"n": n, "duration_s": take.duration_s, "mix": one(take.file), "lanes": lanes}
 
     @router.get("/projects/{song_id}/takes/{take_id}/audio")
     def audio(song_id: str, take_id: str) -> FileResponse:

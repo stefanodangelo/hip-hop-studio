@@ -3,12 +3,12 @@ export const HELP = {
   // header, song list and steps
   songs: "Your beats. Click one to open it. “+ New beat” starts another from a subgenre. Deleted songs go to data/trash.",
   engine: "The engine is the AI model that makes the audio. It starts by itself the first time you make something, which can take a minute.\nIf the app started it, “Free GPU” shuts it down to give the graphics memory back.",
-  steps: "Where your song is, and the way to move between screens. Brief opens the side pane; Takes, Arrange, Edit and Export each have a screen of their own. A greyed step opens once there is a song take.",
+  steps: "Where your song is, and the way between screens: Brief › Takes › Arrange › Edit › Export. Brief opens the side pane; the others each have a screen. Edit and Export open once there is a song take. The rail on the left holds your songs, New beat and Import.",
   pane: "Where a new beat starts. Pick a subgenre, adjust the brief, then make takes. To build around a loop instead, open “Build around a sample” near the bottom.",
-  arrange: "Lay out the song's parts, add stops and effects and plan any vocals.\nMake song then builds the full song from the brief and these sections, locked to the bar grid. More than one take gives you versions to choose from.",
+  arrange: "Lay out the song's parts on the timeline: click a section to change it in the inspector, + adds one, and a bar in the Drums + 808 or Music row adds a stop, filter, riser or tag. The vocal plan rows show which voices sing in each section.\nMake song then builds the full song from the brief and these sections, locked to the bar grid. More than one take gives you versions to choose from.",
   export: "Download the finished songs. WAV, MP3 and the other formats are the full mix with the arrangement events applied; Stems is a zip of each lane. A song with its vocals muted exports as the instrumental.",
   addSection: "The new section takes this one's length and kind. New music: the engine makes fresh bars in the song's sound, hearing a bar either side so it flows in and out; it is at most 16 bars and starts without vocals. A repeat: an exact copy of this section's audio, vocals included, with the joins smoothed. Either way the song gets longer, and − on a section takes one out again.",
-  edit: "Change parts of a finished song without redoing it. Edits apply in place, and the player at the bottom plays the song as it is now.",
+  edit: "Change parts of a finished song without redoing it. Drag across the timeline to select bars, pick what to do in the inspector on the right (or right-click the selection), then Apply. Edits apply in place; Undo in the transport takes the last one back and History shows them all.",
   studioVocals: "Sing the song with your own words. There is one box per section of this song, so the lyrics follow the beat's structure: write the lead's lines in each, one per bar is a good start, and leave a box empty where the lead should rest. The boxes start with the words this version was sung with, or the lead lyrics from Arrange.\n“Generate vocals” makes the whole vocal part again in the song's one voice, as an edit you can Undo. Ad-libs and vocalisms follow the vocal plan in Arrange.\nThe switch turns the vocals on or off right away, without making anything new: off, the player, the mix and every export are the instrumental. Edits made after keep the setting.",
 
   // brief
@@ -60,8 +60,8 @@ export const HELP = {
   yourSong: "The tempo and key the song will have, with a preview of the loop. “Stop using this sample” goes back to a normal brief.",
 
   // arrangement
-  sections: "The order of the song's parts and how many bars each lasts. “Start from a layout” fills in a ready-made order. The arrows move a part and ✕ removes it.",
-  events: "Exact changes applied by the app, not the AI, when you play or export. Tap a bar in a lane to add one.",
+  sections: "The order of the song's parts and how many bars each lasts. Click one to change its kind, length or place in the inspector. “Start from a layout” fills in a ready-made order, and + between two sections adds one.",
+  events: "Exact changes applied by the app, not the AI, when you play or export. Click a bar in a row to add one, or an event to change it.",
   eventBar: "The bar this event starts on. A riser ends on it instead.",
   stopBeat: "Which of the four beats in the bar the silence starts on.",
   stopLength: "How long the beat stays silent.",
@@ -85,12 +85,12 @@ export const HELP = {
 
   // studio
   versionToEdit: "The song you are editing. Every edit is applied to it in place: when it finishes, the song plays with the change. The trail is what you have done so far, and Undo takes back the last edit. With more than one song take, pick which one to edit.",
-  selectBars: "Choose which bars to change. Tap a section or a bar. In Bars mode, tap the first and then the last.\nThe Sections row is the song's own map, which the grid, the presets and the vocals follow. The engine does not always put a change where Arrange asked, so drag the line between two sections to fix it: one grows and the other shrinks. That changes only the map, never the audio. Drag a section by its body to move it, then Rearrange the song: it is rebuilt in the new order from its own audio, and with Smooth the joins the engine redoes the bar either side of each new join. Lyrics move with their sections.\nHover a line for + to add a section there, or a section for − to take it out. Both rebuild the song longer or shorter, and Undo walks them back.",
+  selectBars: "Choose which bars to change: drag across the tracks, or click once. Snap: Sections picks whole sections, Bars picks single bars; Shift+click stretches the selection. The From and To boxes in the inspector set it exactly.\nThe Sections row is the song's own map, which the grid, the presets and the vocals follow. The engine does not always put a change where Arrange asked, so drag the line between two sections to fix it: one grows and the other shrinks. That changes only the map, never the audio. Drag a section by its body to put it somewhere else, which rebuilds the song in that order. + on a line adds a section, − on a section takes it out. Right-click a bar number for a beat switch from there.",
   fromBar: "The first bar of the selection.",
   toBar: "The last bar of the selection.",
-  change: "What to do to the selected bars. Some choices pick their own bars, such as a fill in the bar before.",
+  change: "What to do to the selected bars, grouped as Beat, Music and Vocals. Some choices pick their own bars, such as a fill in the bar before. The same list is on the right-click menu, and Describe it at the bottom repaints the selection from your own words.",
   clearLayer: "Which voice layer to silence in the selected bars.",
-  lanes: "Which lanes the AI may redo. The others stay as they are.",
+  lanes: "Which tracks the AI may redo: the target button on each track header. The others stay as they are.",
   describe: "Say what should change, in plain words.",
   instrument: "The instrument to add over the selected bars. It gets its own lane.",
   copyFrom: "The first bar of the part you want to copy onto the selection.",

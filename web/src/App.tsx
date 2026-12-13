@@ -1,15 +1,16 @@
 import { barAtS } from "./tempo";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "./api";
-import ArrangementEditor from "./Arrangement";
+import ArrangeView from "./ArrangeView";
 import BriefForm from "./BriefForm";
-import { Head, Info } from "./controls";
+import { Field, Head, Info } from "./controls";
 import { HELP } from "./help";
 import { ImportGrid, ImportPick } from "./ImportSong";
 import Studio from "./Studio";
 import SampleTab from "./SampleTab";
 import Stepper, { type StepState } from "./Stepper";
-import VocalPlan from "./Vocals";
+import { Icon } from "./daw";
+import { VocalsSwitch } from "./StudioVocals";
 import TakeCard from "./TakeCard";
 import type { Arrangement, Asset, Brief, Meta, Preview, ProjectSummary, Song, Take } from "./types";
 
@@ -21,7 +22,7 @@ const VIEWS: (View | null)[] = [null, "takes", "arrange", "edit", "export"];
 
 /** A short fingerprint of the events, so the player reloads the mix when they change. */
 function versionOf(a: Arrangement): string {
-  const text = JSON.stringify(a.events);
+  const text = JSON.stringify([a.events, a.levels]);
   let h = 0;
   for (let i = 0; i < text.length; i++) h = (h * 31 + text.charCodeAt(i)) | 0;
   return (h >>> 0).toString(36);
@@ -42,12 +43,13 @@ export default function App() {
   const [pane, setPane] = useState<null | "pick" | "brief" | "import">(null);
   // the uploaded file whose grid is being checked, in the import pane
   const [importing, setImporting] = useState<{ id: string; file: string } | null>(null);
-  const [menuOpen, setMenuOpen] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false); // the song library drawer
   const [arr, setArr] = useState<Arrangement | null>(null);
   const [assets, setAssets] = useState<Asset[]>([]);
   const [savedVersion, setSavedVersion] = useState("0");
   const [playhead, setPlayhead] = useState<number | null>(null);
   const [view, setView] = useState<View>("takes");
+  const [exportId, setExportId] = useState<string | null>(null);
 
   const arrDirty = useRef(false);
   const latestArr = useRef<{ id: string; arr: Arrangement } | null>(null);
@@ -81,7 +83,7 @@ export default function App() {
         api.assets(id).then(setAssets, () => setAssets([]));
         arrDirty.current = false;
         setSave("saved");
-        setMenuOpen(false);
+        if (window.innerWidth < 900) setMenuOpen(false);
         localStorage.setItem("hhs.last", id);
       } catch (e) {
         fail(e);
@@ -360,15 +362,24 @@ export default function App() {
     void Promise.all([flush(), flushArr()]).then(() => setPane("pick"), () => undefined);
   };
 
+  const brand = (
+    <div className="brand">
+      <span className="logo" aria-hidden>
+        <Icon name="wave" size={15} />
+      </span>
+      <h1>HipHop Studio</h1>
+    </div>
+  );
   const header = (
     <header className="top">
       <button type="button" className="menu" onClick={() => setMenuOpen(!menuOpen)} aria-label="Songs">
         ☰
       </button>
-      <h1>HipHop Studio</h1>
+      {brand}
       {song && (
         <div className="title">
           <h2>{song.title}</h2>
+          {brief && <span className="muted small">{meta.subgenres.find((g) => g.id === brief.subgenre)?.label ?? ""} · {brief.bpm} BPM{preview ? ` · ${preview.key}` : ""}</span>}
           <button type="button" className="link" onClick={rename}>
             Rename
           </button>
@@ -378,6 +389,8 @@ export default function App() {
           <span className={`save ${save}`}>{save === "saved" ? "Saved" : save === "saving" ? "Saving…" : "Not saved"}</span>
         </div>
       )}
+      <span className="spacer" />
+      {song && brief && <Stepper states={states} current={VIEWS.indexOf(shownView)} onGo={goStep} />}
       <span className="spacer" />
       <span className={`chip ${engine.ready ? "ok" : ""}`} title="The engine starts when you make a beat">
         {engine.ready ? "● Engine running" : "○ Engine starts on demand"}
@@ -391,8 +404,32 @@ export default function App() {
     </header>
   );
 
+  const rail = (
+    <nav className="rail" aria-label="Library">
+      <button type="button" className={menuOpen ? "on" : ""} aria-pressed={menuOpen} onClick={() => setMenuOpen(!menuOpen)} title="Your beats">
+        <Icon name="songs" size={18} />
+        <span>Songs</span>
+      </button>
+      <button type="button" onClick={openNew} title="New beat">
+        <Icon name="plus" size={18} />
+        <span>New</span>
+      </button>
+      <button
+        type="button"
+        title="Import a song"
+        onClick={() => {
+          setImporting(null);
+          setPane("import");
+        }}
+      >
+        <Icon name="upload" size={18} />
+        <span>Import</span>
+      </button>
+    </nav>
+  );
+
   const sidebar = (
-    <aside className={`side ${menuOpen ? "open" : ""}`}>
+    <aside className={`side ${menuOpen || !song ? "open" : ""}`} aria-label="Your beats">
       <button type="button" className="primary wide" onClick={openNew}>
         + New beat
       </button>
@@ -419,7 +456,6 @@ export default function App() {
       {projects.length === 0 && <p className="muted">No songs yet. Start with “New beat”.</p>}
     </aside>
   );
-
   const newBeatPane = pane && (
     <>
       <div className="scrim" onClick={closePane} aria-hidden />
@@ -554,9 +590,232 @@ export default function App() {
     </>
   );
 
+  const briefRows: [string, string][] = brief
+    ? [
+        ["Subgenre", meta.subgenres.find((g) => g.id === brief.subgenre)?.label ?? brief.subgenre],
+        ["Tempo", `${brief.bpm} BPM · ${brief.feel}`],
+        ["Key", preview?.key ?? (brief.key_root ? `${brief.key_root} ${brief.key_colour}` : brief.key_colour)],
+        ["Instruments", brief.instruments.join(", ") || "none"],
+        ["Vocals", brief.vocals.layers.join(", ") || "none"],
+        ["Engine", brief.engine],
+        ["Sample", brief.sample.mode === "none" ? "none" : brief.sample.mode],
+        ["Takes", String(brief.takes)],
+      ]
+    : [];
+
+  const takesView = song && brief && (
+    <section className="stage takes" id="step-takes" aria-label="Takes">
+      <div className="toolbar">
+        <Head title="Takes" info={imported ? HELP.importSong : HELP.takeList} />
+        {!sampleMode && !imported && (
+          <button type="button" className="primary" onClick={() => void generate()} disabled={active}>
+            {active ? "Making…" : hasSketch ? `Make ${brief.takes} more` : `Make ${brief.takes} take${brief.takes > 1 ? "s" : ""}`}
+          </button>
+        )}
+        <button type="button" onClick={() => setPane("brief")}>
+          Edit brief
+        </button>
+        <label className="muted small">
+          <input type="checkbox" checked={hideDiscarded} onChange={(e) => setHideDiscarded(e.target.checked)} /> Hide discarded
+        </label>
+        <span className="spacer" />
+        {imported ? hasSong && next("edit", "Next: Edit") : takesDone && next("arrange", "Next: Arrange")}
+      </div>
+      <div className="stage-body">
+        <div className="lanes-list">
+          {sampleMode && <p className="locked muted">A sample builds whole songs. Go straight to Arrange and press Make song.</p>}
+          {imported && (
+            <div className="panel">
+              <p>
+                Imported from <strong>{song.import_file}</strong>.
+              </p>
+              {importBusy && (
+                <>
+                  <p className="muted small">Fitting it to the grid and separating the vocals. A whole song can take a few minutes.</p>
+                  <div className="bar" aria-hidden />
+                </>
+              )}
+              {importError && !importBusy && !hasSong && <p className="error">{importError}</p>}
+              {!importBusy && !hasSong && song.import_file && (
+                <button
+                  type="button"
+                  className="primary"
+                  onClick={() => {
+                    setImporting({ id: song.id, file: song.import_file as string });
+                    setPane("import");
+                  }}
+                >
+                  Check the grid and import
+                </button>
+              )}
+            </div>
+          )}
+          {!imported && !sampleMode && shown.length === 0 && <p className="locked muted">No takes yet. Press “Make” to hear the first ones.</p>}
+          {shown.map((t) => (
+            <TakeCard
+              key={t.id}
+              songId={song.id}
+              take={t}
+              formats={meta.export_formats}
+              onRate={(r) => void mutate(api.rate(song.id, t.id, r))}
+              onDelete={() => void mutate(api.deleteTake(song.id, t.id))}
+            />
+          ))}
+        </div>
+        <aside className="inspector" aria-label="Brief">
+          <div className="insp-tabs">
+            <span className="insp-title">Brief</span>
+          </div>
+          <div className="insp-body">
+            <dl className="kv">
+              {briefRows.map(([k, v]) => (
+                <div key={k}>
+                  <dt>{k}</dt>
+                  <dd>{v}</dd>
+                </div>
+              ))}
+            </dl>
+            <button type="button" onClick={() => setPane("brief")}>
+              Edit brief
+            </button>
+            {preview && <p className="muted small">{preview.caption}</p>}
+          </div>
+        </aside>
+      </div>
+    </section>
+  );
+
+  const songList = song && brief && (
+    <>
+      <div className="takes-head">
+        <Head title="Song takes" info={HELP.songTakeList} />
+      </div>
+      {songTakes.length === 0 && <p className="muted">No song takes yet. Set the sections, then press “Make song”.</p>}
+      {songTakes.map((t) => (
+        <TakeCard
+          key={t.id}
+          songId={song.id}
+          take={t}
+          version={savedVersion}
+          stale={isStale(t)}
+          onTime={(s) => setPlayhead(s === null ? null : barAtS(t.tempo_map, t.bpm ?? brief.bpm, s))}
+          formats={meta.export_formats}
+          downloads={false}
+          onRate={(r) => void mutate(api.rate(song.id, t.id, r))}
+          onDelete={() => void mutate(api.deleteTake(song.id, t.id))}
+        />
+      ))}
+    </>
+  );
+
+  const arrangeView = song && brief && (
+    <section className="stage-wrap" id="step-arrange" aria-label="Arrange">
+      {importBusy ? (
+        <p className="locked muted">The song is still being imported; its sections arrive when it is done.</p>
+      ) : !arr ? (
+        <p className="locked muted">Loading the arrangement…</p>
+      ) : (
+        <ArrangeView
+          arrangement={arr}
+          brief={brief}
+          meta={meta}
+          assets={assets}
+          takes={takes}
+          busy={active}
+          playheadBar={playhead}
+          onChange={editArr}
+          onUpload={async (f) => void (await upload(f, "tag"))}
+          onMakeVocals={(id, n) => void makeVocals(id, n)}
+          makeButton={
+            <button type="button" className="primary" onClick={() => void generateSong()} disabled={active} title="Builds the full song from the brief and these sections, locked to the bar grid">
+              {active ? "Making…" : `Make song (${brief.takes} take${brief.takes > 1 ? "s" : ""})`}
+            </button>
+          }
+          songTakes={songList}
+          next={hasSong && next("edit", "Next: Edit")}
+        />
+      )}
+    </section>
+  );
+
+  const editView = song && brief && arr && (
+    <section className="stage-wrap" id="step-edit" aria-label="Edit">
+      {!meta.features.studio ? (
+        <p className="locked muted">The Studio is turned off on this server.</p>
+      ) : (
+        <Studio
+          songId={song.id}
+          meta={meta}
+          takes={takes}
+          arrangement={arr}
+          bpm={brief.bpm}
+          version={savedVersion}
+          busy={active}
+          assets={assets}
+          keyName={preview?.key}
+          onGoArrange={() => show("arrange")}
+          onUpload={(f) => upload(f, "song")}
+          imported={imported}
+          onSong={setTakes}
+          onArrangement={editArr}
+          onRate={(id, r) => void mutate(api.rate(song.id, id, r))}
+          onDelete={(id) => void mutate(api.deleteTake(song.id, id))}
+          onError={fail}
+        />
+      )}
+    </section>
+  );
+
+  const chosenExport = songTakes.find((t) => t.id === exportId) ?? songTakes[0];
+  const exportView = song && (
+    <section className="stage export" id="step-export" aria-label="Export">
+      <div className="export-card">
+        <div className="row-head">
+          <Head title="Export" info={HELP.export} />
+        </div>
+        <p className="muted small">Each song as it is now, with every edit. Download the mix in any format, or the stems as a zip.</p>
+        {songTakes.length > 1 && (
+          <Field label="Song take" info={HELP.songTakeList}>
+            <select aria-label="Song take to export" value={chosenExport?.id ?? ""} onChange={(e) => setExportId(e.target.value)}>
+              {songTakes.map((t) => (
+                <option key={t.id} value={t.id}>
+                  Song take {t.number}
+                  {t.edit ? ` · last edit ${t.edit.label}` : ""}
+                  {t.rating === "keep" ? " · kept" : ""}
+                </option>
+              ))}
+            </select>
+          </Field>
+        )}
+        {chosenExport && (
+          <>
+            <div className="export-vox">
+              <span>Vocals</span>
+              <VocalsSwitch songId={song.id} base={chosenExport} working={active} onSong={setTakes} onError={fail} />
+              <span className="muted small">
+                {(chosenExport.muted ?? []).some((x) => ["lead", "adlibs", "vocalisms"].includes(x)) ? "Off: every file below is the instrumental." : "Switch off for the instrumental."}
+              </span>
+            </div>
+            <TakeCard
+              key={chosenExport.id}
+              songId={song.id}
+              take={chosenExport}
+              version={savedVersion}
+              stale={isStale(chosenExport)}
+              formats={meta.export_formats}
+              onRate={(r) => void mutate(api.rate(song.id, chosenExport.id, r))}
+              onDelete={() => void mutate(api.deleteTake(song.id, chosenExport.id))}
+            />
+          </>
+        )}
+      </div>
+    </section>
+  );
+
   return (
-    <div className="app">
+    <div className={`app daw ${menuOpen || !song ? "lib-open" : ""}`}>
       {header}
+      {rail}
       {sidebar}
 
       <main>
@@ -578,181 +837,12 @@ export default function App() {
             </button>
           </div>
         ) : (
-          <div className="workspace">
-            <Stepper states={states} current={VIEWS.indexOf(shownView)} onGo={goStep} />
-
-            {shownView === "takes" && (
-              <section className="step" id="step-takes" aria-label="Takes">
-                <div className="step-head">
-                  <Head title="Takes" info={imported ? HELP.importSong : HELP.takeList} />
-                  <span className="spacer" />
-                  <button type="button" onClick={() => setPane("brief")}>
-                    Edit brief
-                  </button>
-                  {!sampleMode && !imported && (
-                    <button type="button" className="primary" onClick={() => void generate()} disabled={active}>
-                      {active ? "Making…" : hasSketch ? `Make ${brief.takes} more` : `Make ${brief.takes} take${brief.takes > 1 ? "s" : ""}`}
-                    </button>
-                  )}
-                  <label className="muted small">
-                    <input type="checkbox" checked={hideDiscarded} onChange={(e) => setHideDiscarded(e.target.checked)} /> Hide discarded
-                  </label>
-                </div>
-                {sampleMode && <p className="muted">A sample builds whole songs. Go straight to Arrange and press Make song.</p>}
-                {imported && (
-                  <div className="panel">
-                    <p>
-                      Imported from <strong>{song.import_file}</strong>.
-                    </p>
-                    {importBusy && (
-                      <>
-                        <p className="muted small">Fitting it to the grid and separating the vocals. A whole song can take a few minutes.</p>
-                        <div className="bar" aria-hidden />
-                      </>
-                    )}
-                    {importError && !importBusy && !hasSong && <p className="error">{importError}</p>}
-                    {!importBusy && !hasSong && song.import_file && (
-                      <button
-                        type="button"
-                        className="primary"
-                        onClick={() => {
-                          setImporting({ id: song.id, file: song.import_file as string });
-                          setPane("import");
-                        }}
-                      >
-                        Check the grid and import
-                      </button>
-                    )}
-                  </div>
-                )}
-                {!imported && !sampleMode && shown.length === 0 && <p className="muted">No takes yet. Press “Make” to hear the first ones.</p>}
-                {shown.map((t) => (
-                  <TakeCard
-                    key={t.id}
-                    songId={song.id}
-                    take={t}
-                    formats={meta.export_formats}
-                    onRate={(r) => void mutate(api.rate(song.id, t.id, r))}
-                    onDelete={() => void mutate(api.deleteTake(song.id, t.id))}
-                  />
-                ))}
-                {imported ? hasSong && next("edit", "Next: Edit") : takesDone && next("arrange", "Next: Arrange")}
-              </section>
-            )}
-
-            {shownView === "arrange" && (
-              <section className="step" id="step-arrange" aria-label="Arrange">
-                <div className="step-head">
-                  <Head title="Arrange" info={HELP.arrange} />
-                </div>
-                {importBusy ? (
-                  <p className="locked muted">The song is still being imported; its sections arrive when it is done.</p>
-                ) : !arr ? (
-                  <p className="locked muted">Loading the arrangement…</p>
-                ) : (
-                  <>
-                    <div className="make inline">
-                      <button type="button" className="primary big" onClick={() => void generateSong()} disabled={active}>
-                        {active ? "Making…" : `Make song (${brief.takes} take${brief.takes > 1 ? "s" : ""})`}
-                      </button>
-                      <p className="muted small">
-                        {arr.sections.reduce((n, s) => n + s.bars, 0)} bars at {brief.bpm} BPM, built from your brief and
-                        sections. Takes are locked to the bar grid, then split into Drums + 808 and Music.
-                      </p>
-                    </div>
-                    <ArrangementEditor
-                      arrangement={arr}
-                      meta={meta}
-                      assets={assets}
-                      bpm={brief.bpm}
-                      playheadBar={playhead}
-                      onChange={editArr}
-                      onUpload={async (f) => void (await upload(f, "tag"))}
-                    />
-                    <VocalPlan
-                      arrangement={arr}
-                      brief={brief}
-                      meta={meta}
-                      takes={takes}
-                      busy={active}
-                      onChange={editArr}
-                      onMake={(id, n) => void makeVocals(id, n)}
-                    />
-                    <div className="takes-head" id="song-takes">
-                      <Head title="Song takes" info={HELP.songTakeList} />
-                    </div>
-                    {songTakes.length === 0 && <p className="muted">No song takes yet. Set the sections, then press “Make song”.</p>}
-                    {songTakes.map((t) => (
-                      <TakeCard
-                        key={t.id}
-                        songId={song.id}
-                        take={t}
-                        version={savedVersion}
-                        stale={isStale(t)}
-                        onTime={(s) => setPlayhead(s === null ? null : barAtS(t.tempo_map, t.bpm ?? brief.bpm, s))}
-                        formats={meta.export_formats}
-                        downloads={false}
-                        onRate={(r) => void mutate(api.rate(song.id, t.id, r))}
-                        onDelete={() => void mutate(api.deleteTake(song.id, t.id))}
-                      />
-                    ))}
-                    {hasSong && next("edit", "Next: Edit")}
-                  </>
-                )}
-              </section>
-            )}
-
-            {shownView === "edit" && arr && (
-              <section className="step" id="step-edit" aria-label="Edit">
-                <div className="step-head">
-                  <Head title="Edit" info={HELP.edit} />
-                </div>
-                {!meta.features.studio ? (
-                  <p className="locked muted">The Studio is turned off on this server.</p>
-                ) : (
-                  <Studio
-                    songId={song.id}
-                    meta={meta}
-                    takes={takes}
-                    arrangement={arr}
-                    bpm={brief.bpm}
-                    version={savedVersion}
-                    busy={active}
-                    assets={assets}
-                    onUpload={(f) => upload(f, "song")}
-                    imported={imported}
-                    onSong={setTakes}
-                    onArrangement={editArr}
-                    onRate={(id, r) => void mutate(api.rate(song.id, id, r))}
-                    onDelete={(id) => void mutate(api.deleteTake(song.id, id))}
-                    onError={fail}
-                  />
-                )}
-                {next("export", "Next: Export")}
-              </section>
-            )}
-
-            {shownView === "export" && (
-              <section className="step" id="step-export" aria-label="Export">
-                <div className="step-head">
-                  <Head title="Export" info={HELP.export} />
-                </div>
-                <p className="muted">Each song as it is now, with every edit. Download the mix in any format, or the stems as a zip.</p>
-                {songTakes.map((t) => (
-                  <TakeCard
-                    key={t.id}
-                    songId={song.id}
-                    take={t}
-                    version={savedVersion}
-                    stale={isStale(t)}
-                    formats={meta.export_formats}
-                    onRate={(r) => void mutate(api.rate(song.id, t.id, r))}
-                    onDelete={() => void mutate(api.deleteTake(song.id, t.id))}
-                  />
-                ))}
-              </section>
-            )}
-          </div>
+          <>
+            {shownView === "takes" && takesView}
+            {shownView === "arrange" && arrangeView}
+            {shownView === "edit" && editView}
+            {shownView === "export" && exportView}
+          </>
         )}
       </main>
       {newBeatPane}

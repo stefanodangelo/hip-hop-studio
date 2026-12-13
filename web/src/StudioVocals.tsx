@@ -23,6 +23,38 @@ export function prefillLyrics(base: Take, sections: Section[]): Record<string, s
   );
 }
 
+/** The vocals on/off switch: it changes the mix of the same take in place. */
+export function useVocalsSwitch(songId: string, base: Take, onSong: (takes: Take[]) => void, onError: (e: unknown) => void) {
+  const have = VOCALS.filter((l) => base.lanes?.[l]);
+  const on = have.length > 0 && !have.some((l) => (base.muted ?? []).includes(l));
+  const [switching, setSwitching] = useState(false);
+  const flip = async (next: boolean) => {
+    setSwitching(true);
+    try {
+      const s = await api.setVocalsOn(songId, base.id, next);
+      onSong(s.takes);
+    } catch (e) {
+      onError(e);
+    } finally {
+      setSwitching(false);
+    }
+  };
+  return { have, on, switching, flip };
+}
+
+/** The switch itself, for the Vocals track and the Export step. */
+export function VocalsSwitch({ songId, base, working, onSong, onError, compact = false }: { songId: string; base: Take; working: boolean; onSong: (takes: Take[]) => void; onError: (e: unknown) => void; compact?: boolean }) {
+  const { have, on, switching, flip } = useVocalsSwitch(songId, base, onSong, onError);
+  if (have.length === 0) return compact ? <span className="muted small">none yet</span> : null;
+  return (
+    <label className={`switch ${compact ? "compact" : ""}`} title={on ? "Switch the vocals off for the instrumental" : "Switch the vocals back on"}>
+      <input type="checkbox" role="switch" aria-label="Vocals on" checked={on} disabled={switching || working} onChange={(e) => void flip(e.target.checked)} />
+      <span className="track" aria-hidden />
+      {on ? "On" : "Off"}
+    </label>
+  );
+}
+
 type Props = {
   songId: string;
   meta: Meta;
@@ -37,8 +69,7 @@ type Props = {
 };
 
 export default function StudioVocals({ songId, meta, base, sections, busy, working, onSong, onError }: Props) {
-  const have = VOCALS.filter((l) => base.lanes?.[l]);
-  const on = have.length > 0 && !have.some((l) => (base.muted ?? []).includes(l));
+  const { have, on } = useVocalsSwitch(songId, base, onSong, onError);
   const kindLabel = (k: string) => meta.arrangement.section_kinds.find((x) => x.id === k)?.label ?? k;
   const label = (s: Section) => s.name || kindLabel(s.kind);
 
@@ -48,7 +79,6 @@ export default function StudioVocals({ songId, meta, base, sections, busy, worki
   const [text, setText] = useState(start);
   useEffect(() => setText(start), [start]);
   const [note, setNote] = useState<string | null>(null);
-  const [switching, setSwitching] = useState(false);
 
   const firsts = sections.reduce<number[]>((a, _s, i) => [...a, i === 0 ? 1 : a[i - 1] + sections[i - 1].bars], []);
   const filled = sections.filter((s) => (text[s.id] ?? "").trim());
@@ -63,17 +93,6 @@ export default function StudioVocals({ songId, meta, base, sections, busy, worki
       setNote(`Singing ${filled.length} section${filled.length > 1 ? "s" : ""}. The song updates when it is done; Undo takes it back.`);
     } catch (e) {
       onError(e);
-    }
-  };
-  const flip = async (next: boolean) => {
-    setSwitching(true);
-    try {
-      const s = await api.setVocalsOn(songId, base.id, next);
-      onSong(s.takes);
-    } catch (e) {
-      onError(e);
-    } finally {
-      setSwitching(false);
     }
   };
   const pullOut = async () => {
@@ -91,18 +110,11 @@ export default function StudioVocals({ songId, meta, base, sections, busy, worki
     <section className="panel" aria-label="Vocals">
       <div className="row-head">
         <Head title="Vocals" info={HELP.studioVocals} />
-        {have.length > 0 && (
-          <label className="switch" title={on ? "Switch the vocals off for the instrumental" : "Switch the vocals back on"}>
-            <input type="checkbox" role="switch" aria-label="Vocals on" checked={on} disabled={switching || working} onChange={(e) => void flip(e.target.checked)} />
-            <span className="track" aria-hidden />
-            {on ? "Vocals on" : "Vocals off"}
-          </label>
-        )}
       </div>
       {have.length > 0 && (
         <p className="muted small">
           {on ? (
-            "The player, the mix and every export include the vocals."
+            "The vocals are on: the player, the mix and every export include them. The switch is on the Vocals track."
           ) : (
             <>
               The vocals are off: the player, the mix, the stems and every export are the instrumental.{" "}

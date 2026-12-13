@@ -156,3 +156,21 @@ def test_a_beat_with_no_singing_is_not_split(settings):
         base = wait_ok(client, sid)["takes"][0]
         r = client.post(f"/api/projects/{sid}/takes/{base['id']}/vocals/split")
         assert r.status_code == 409 and "no clear singing" in r.json()["detail"]
+
+
+def test_peaks_outline_the_mix_and_each_lane(minimax_settings):
+    app, _, _ = make_ctx(minimax_settings, vocals=True)
+    with TestClient(app) as client:
+        sid = new_draft_song(client, sung_arrangement(), vocals={"layers": ["lead", "adlibs"]})
+        client.post(f"/api/projects/{sid}/generate-song", json={"takes": 1})
+        base = wait_ok(client, sid)["takes"][0]
+        r = client.get(f"/api/projects/{sid}/takes/{base['id']}/peaks?n=200")
+        assert r.status_code == 200, r.text
+        body = r.json()
+        assert body["n"] == 200 and len(body["mix"]) == 200
+        assert set(body["lanes"]) == set(base["lanes"])
+        assert all(len(v) == 200 and 0 <= min(v) and max(v) <= 1 for v in body["lanes"].values())
+        assert max(body["lanes"]["lead"]) > 0.02
+        again = client.get(f"/api/projects/{sid}/takes/{base['id']}/peaks?n=200").json()
+        assert again == body  # cached, same answer
+        assert client.get(f"/api/projects/{sid}/takes/nope/peaks").status_code in (404, 409)

@@ -122,6 +122,8 @@ export const api = {
     body: { from_lane: string; to_lane: string; start_bar: number; end_bar: number },
   ) => call<Song>(`/projects/${id}/takes/${takeId}/vocals/move`, json("POST", body)),
   splitVocals: (id: string, takeId: string) => call<Song>(`/projects/${id}/takes/${takeId}/vocals/split`, json("POST", {})),
+  peaks: (id: string, takeId: string, n = 800) =>
+    call<import("./daw").Peaks>(`/projects/${id}/takes/${takeId}/peaks?n=${n}`),
   setVocalsOn: (id: string, takeId: string, on: boolean) =>
     call<Song>(`/projects/${id}/takes/${takeId}/vocals/on`, json("PUT", { on })),
   beatSwitch: (id: string, takeId: string, body: SwitchBody) =>

@@ -38,15 +38,12 @@ with sync_playwright() as p:
     pg.get_by_role("dialog").get_by_role("button", name="Close").click()
     pg.get_by_role("button", name="Arrange", exact=True).click()
     pg.select_option("select[aria-label='Start from a layout']", "short_32")
-    pg.get_by_text("Make vocals").first.wait_for()
-    # section 2 = verse, section 3 = hook (1-based in labels)
+    # section 2 = verse, section 3 = hook (1-based in labels): pick it on the timeline, plan it in the inspector
     for n in (2, 3):
-        pg.locator(f"details.vsec:nth-of-type({n}) summary").click() if not pg.locator(
-            f"details.vsec:nth-of-type({n})[open]"
-        ).count() else None
+        pg.locator(f"button[aria-label^='Section {n}:']").click()
         pg.locator(f"input[aria-label='Lead on, section {n}']").check()
         pg.locator(f"textarea[aria-label='Lead lyrics, section {n}']").fill(f"words for section {n}")
-    pg.locator("input[aria-label='Ad-libs on, section 3']").check()
+    pg.locator("input[aria-label='Ad-libs on, section 3']").check()  # section 3 is still picked
     pg.locator("input[aria-label='Ad-lib words, section 3']").fill("yeah, uh")
     pg.locator("input[aria-label='Vocalisms on, section 3']").check()
     pg.locator("input[aria-label='Lead level']").count()
@@ -57,6 +54,7 @@ with sync_playwright() as p:
         "document.querySelectorAll('.take').length >= 1 && document.querySelectorAll('.take audio').length === document.querySelectorAll('.take').length",
         timeout=120000,
     )
+    pg.get_by_role("tab", name="Levels & vocals").click()
     pg.get_by_role("button", name="Make vocals (1 version)").click()
     # the song with vocals takes the place of its beat-only take in the list
     pg.wait_for_function(
@@ -67,21 +65,53 @@ with sync_playwright() as p:
 
     # Studio: redo hook ad-libs on the vocal version
     pg.get_by_role("button", name="Edit", exact=True).click()
-    pg.get_by_text("Select bars").first.wait_for()
+    pg.get_by_role("tab", name="Selection").wait_for()
+    pg.get_by_role("button", name="History").click()
     # the song take that got the planned vocals: its history starts with them
     history = lambda: pg.locator(".history").inner_text()
     sel = pg.locator("select[aria-label='Song take to edit']")
     if "Vocals from the plan" not in history():
+        pg.get_by_role("tab", name="Song").click()
         sel.select_option(label=sel.locator("option", has_text="Vocals from the plan").first.inner_text())
+        pg.get_by_role("tab", name="Selection").click()
     assert "Vocals from the plan" in history(), history()
     pg.get_by_role("button", name="Select hook, bars 13 to 20").click()
     pg.get_by_role("button", name="More ad-libs", exact=True).click()
-    assert pg.get_by_role("button", name="Studio Ad-libs, bar 13").count() == 1
+    assert pg.locator(".tl-lane[data-lane=adlibs] .clip.target").count() >= 1  # the ad-libs in the hook are what changes
     pg.get_by_role("button", name="Apply", exact=True).click()
     pg.wait_for_function("document.querySelector('.history').innerText.includes('More ad-libs 13–20')", timeout=120000)
     pg.screenshot(path="/tmp/v4_redo.png", full_page=True)
 
+    # drag the hook's ad-libs down onto Vocalisms: it asks, then moves them, no AI
+    clip = pg.locator(".tl-lane[data-lane=adlibs] .clip.target").first
+    box = clip.bounding_box()
+    dest = pg.locator(".tl-lane[data-lane=vocalisms]").bounding_box()
+    x, y = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
+    pg.mouse.move(x, y)
+    pg.mouse.down()
+    pg.mouse.move(x, y + 20, steps=4)
+    pg.mouse.move(x, dest["y"] + dest["height"] / 2, steps=8)
+    assert pg.locator(".tl-lane[data-lane=vocalisms] .clip.ghost").count() == 1
+    pg.screenshot(path="/tmp/v4b_drag.png")
+    pg.mouse.up()
+    ask = pg.get_by_role("dialog", name="Move vocals")
+    assert "Ad-libs" in ask.inner_text() and "Vocalisms" in ask.inner_text(), ask.inner_text()
+    ask.get_by_role("button", name="Move bars 13–20").click()
+    pg.get_by_text("Moved Ad-libs to Vocalisms in bars 13–20.").wait_for(timeout=60000)
+    pg.wait_for_function("document.querySelector('.history').innerText.includes('Move')", timeout=60000)
+
+    # right-click the selection: the same presets, and a move to another vocal lane
+    lane = pg.locator(".tl-lane[data-lane=lead]").bounding_box()
+    pg.mouse.click(x, lane["y"] + lane["height"] / 2, button="right")
+    menu = pg.get_by_role("menu", name="Selection actions")
+    assert menu.get_by_role("menuitem", name="More ad-libs").count() == 1
+    assert menu.get_by_role("menuitem", name="Move Lead to Ad-libs").count() == 1
+    pg.screenshot(path="/tmp/v4c_menu.png")
+    pg.keyboard.press("Escape")
+    assert menu.count() == 0
+
     # a recording of just the voice, on the lead lane
+    pg.get_by_role("tab", name="Vocals").click()
     vocals = pg.get_by_role("region", name="Bring in vocals")
     vocals.get_by_role("radio", name="Just vocals").click()
     vocals.get_by_label("Upload a file with vocals").set_input_files(

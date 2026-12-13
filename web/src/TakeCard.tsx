@@ -1,5 +1,7 @@
+import { useRef, useState } from "react";
 import { api } from "./api";
 import { Info } from "./controls";
+import { Icon, usePeaks, Wave } from "./daw";
 import { HELP } from "./help";
 import type { Meta, Take } from "./types";
 
@@ -25,9 +27,21 @@ export default function TakeCard({ songId, take, version, stale, onTime, formats
   const switches = take.tempo_map && take.tempo_map.length > 1 ? take.tempo_map.slice(1) : [];
   const busy = take.status === "queued" || take.status === "running" || take.status === "processing";
   const song = take.kind === "song";
+  const audioRef = useRef<HTMLAudioElement>(null);
+  const [playing, setPlaying] = useState(false);
+  const [pos, setPos] = useState(0);
+  const [dur, setDur] = useState(take.duration_s ?? 0);
+  const peaks = usePeaks(songId, take.id, take.status === "ok");
+  const clock = (x: number) => `${Math.floor(x / 60)}:${String(Math.floor(x % 60)).padStart(2, "0")}`;
+  const toggle = () => {
+    const el = audioRef.current;
+    if (!el) return;
+    if (el.paused) void el.play().catch(() => undefined);
+    else el.pause();
+  };
 
   return (
-    <article className={`take ${take.rating ?? ""} ${take.status}`}>
+    <article className={`take lane-take ${take.rating ?? ""} ${take.status}`}>
       <header>
         <strong>{song ? "Song take" : "Take"} {take.number}</strong>
         <span className="muted">seed {take.seed}</span>
@@ -54,14 +68,60 @@ export default function TakeCard({ songId, take, version, stale, onTime, formats
 
       {take.status === "ok" && (
         <>
-          <audio
-            controls
-            preload="metadata"
-            src={api.audioUrl(songId, take.id, version)}
-            onTimeUpdate={(e) => onTime?.(e.currentTarget.currentTime)}
-            onPause={() => onTime?.(null)}
-            onEnded={() => onTime?.(null)}
-          />
+          <div className="take-player">
+            <button type="button" className="t-play small-play" aria-label={`${playing ? "Pause" : "Play"} ${song ? "song take" : "take"} ${take.number}`} onClick={toggle}>
+              <Icon name={playing ? "pause" : "play"} size={15} />
+            </button>
+            <div
+              className="take-wave"
+              role="slider"
+              tabIndex={0}
+              aria-label={`Position in take ${take.number}`}
+              aria-valuemin={0}
+              aria-valuemax={Math.round(dur)}
+              aria-valuenow={Math.round(pos)}
+              onClick={(e) => {
+                const el = audioRef.current;
+                const r = e.currentTarget.getBoundingClientRect();
+                if (el && dur) el.currentTime = ((e.clientX - r.left) / r.width) * dur;
+              }}
+              onKeyDown={(e) => {
+                const el = audioRef.current;
+                if (!el) return;
+                if (e.key === "ArrowRight") el.currentTime = Math.min(dur, el.currentTime + 2);
+                else if (e.key === "ArrowLeft") el.currentTime = Math.max(0, el.currentTime - 2);
+                else if (e.key === " " || e.key === "Enter") {
+                  e.preventDefault();
+                  toggle();
+                }
+              }}
+            >
+              <Wave values={peaks?.mix} color={song ? "#5ec4b6" : "#f2a93b"} />
+              <span className="take-progress" style={{ width: dur ? `${(pos / dur) * 100}%` : 0 }} />
+            </div>
+            <span className="muted small mono">
+              {clock(pos)} / {clock(dur)}
+            </span>
+            <audio
+              ref={audioRef}
+              preload="metadata"
+              src={api.audioUrl(songId, take.id, version)}
+              onLoadedMetadata={(e) => setDur(e.currentTarget.duration || take.duration_s || 0)}
+              onTimeUpdate={(e) => {
+                setPos(e.currentTarget.currentTime);
+                onTime?.(e.currentTarget.currentTime);
+              }}
+              onPlay={() => setPlaying(true)}
+              onPause={() => {
+                setPlaying(false);
+                onTime?.(null);
+              }}
+              onEnded={() => {
+                setPlaying(false);
+                onTime?.(null);
+              }}
+            />
+          </div>
           <p className="muted small">
             {take.duration_s ? `${take.duration_s.toFixed(1)} s` : ""}
             {take.seconds ? ` · made in ${Math.round(take.seconds)} s` : ""}

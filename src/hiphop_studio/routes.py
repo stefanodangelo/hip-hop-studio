@@ -10,6 +10,7 @@ from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, Field
 
+from .analysis import analyse_take
 from .arrangement import (
     EVENT_INFO,
     LANE_LABELS,
@@ -659,6 +660,16 @@ def build_router(
 
         lanes = {k: v for k, v in ((k, one(rel)) for k, rel in (take.lanes or {}).items()) if v}
         return {"n": n, "duration_s": take.duration_s, "mix": one(take.file), "lanes": lanes}
+
+    @router.get("/projects/{song_id}/takes/{take_id}/analysis")
+    def take_analysis(song_id: str, take_id: str) -> dict[str, Any]:
+        """What can be measured about a finished take: levels by bar and lane, whether events
+        landed, silence, clipping, edit seams. Measured, not heard."""
+        song = guard(lambda: store.load(song_id))
+        take = guard(lambda: song.take(take_id))
+        if take.status != "ok" or not take.file:
+            raise HTTPException(409, "this take has no audio yet")
+        return guard(lambda: analyse_take(store, renderer, song, take))
 
     @router.get("/projects/{song_id}/takes/{take_id}/audio")
     def audio(song_id: str, take_id: str) -> FileResponse:

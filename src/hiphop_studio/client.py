@@ -67,6 +67,12 @@ def _detail(response: httpx.Response) -> str:
     return str(detail)
 
 
+def env_connection(env: Mapping[str, str] | None = None) -> tuple[str, str | None]:
+    """The app's address and access token from HHS_URL and HHS_ACCESS_TOKEN."""
+    env = os.environ if env is None else env
+    return env.get("HHS_URL") or DEFAULT_URL, env.get("HHS_ACCESS_TOKEN") or None
+
+
 class HhsClient:
     def __init__(
         self,
@@ -86,8 +92,7 @@ class HhsClient:
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None) -> HhsClient:
-        env = os.environ if env is None else env
-        return cls(env.get("HHS_URL") or DEFAULT_URL, env.get("HHS_ACCESS_TOKEN") or None)
+        return cls(*env_connection(env))
 
     def close(self) -> None:
         self.http.close()

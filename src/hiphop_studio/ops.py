@@ -542,7 +542,7 @@ def set_vocal_plan(
         plan["on"] = True
     notes = []
     layers = list(song["brief"]["vocals"]["layers"])
-    if layer not in layers:
+    if plan["on"] and layer not in layers:
         layers = [x for x in VOCAL_LAYERS if x in layers or x == layer]
         client.put_brief(
             song_id, {**song["brief"], "vocals": {**song["brief"]["vocals"], "layers": layers}}
@@ -740,3 +740,104 @@ def export_take(
         else client.export(song_id, take["id"], fmt, dest_dir)
     )
     return {"song": song_id, "take": take["id"], "file": str(path), "bytes": path.stat().st_size}
+
+
+def overview_png(
+    client: HhsClient, song_id: str, take_ref: str | None
+) -> tuple[bytes, dict[str, Any]]:
+    """The picture of a take (PNG bytes) and the take it shows."""
+    from . import overview
+
+    song = client.song(song_id)
+    take = find_take(song, take_ref)
+    report = client.analysis(song_id, take["id"])
+    title = f"{song['title']}, take {take['number']}"
+    return overview.render(report, title), take_summary(take)
+
+
+def check_lyrics(
+    client: HhsClient, song_id: str, texts: dict[str, str] | None = None
+) -> dict[str, Any]:
+    """Check the song's lead lyrics (or `texts`, a section label to text map) against the bars
+    and the tempo."""
+    from . import lyrics_check
+
+    song = client.song(song_id)
+    sections = label_sections(song["arrangement"]["sections"])
+    lyrics = texts if texts is not None else lyrics_by_section(song)
+    return lyrics_check.check_song(sections, lyrics, song["brief"]["bpm"])
+
+
+OPTION_TOPICS = (
+    "subgenres", "instruments", "brief", "vocals", "edits", "events", "templates", "sample",
+    "export", "engine",
+)  # fmt: skip
+
+
+def options_digest(meta: dict[str, Any], topic: str | None = None) -> dict[str, Any]:
+    """What can be chosen, from the backend's own `/api/meta`, trimmed to one topic. With no
+    topic: the topics and what is switched on."""
+    if topic is None:
+        return {
+            "topics": list(OPTION_TOPICS),
+            "release": meta["release"],
+            "features": meta["features"],
+            "max_instruments": meta["max_instruments"],
+            "hint": "Ask for one topic, for example `options edits`.",
+        }
+    v = meta["vocals"]
+    arr = meta["arrangement"]
+    if topic == "subgenres":
+        return {"subgenres": [x["id"] for x in meta["subgenres"]], "presets": meta["presets"]}
+    if topic == "instruments":
+        return {"max": meta["max_instruments"], "instruments": meta["instruments"]}
+    if topic == "brief":
+        return {
+            "options": meta["options"],
+            "key_roots": meta["key_roots"],
+            "harmony": meta["harmony"],
+        }
+    if topic == "vocals":
+        return {
+            "available": v["available"],
+            "why_not": v["why"],
+            "voices": [x["id"] for x in v["voices"]],
+            "layers": [x["id"] for x in v["layers"]],
+            "lead_delivery": [x["id"] for x in v["lead_delivery"]],
+            "adlib_density": [x["id"] for x in v["adlib_density"]],
+            "adlib_delivery": [x["id"] for x in v["adlib_delivery"]],
+            "vocalism_kind": [x["id"] for x in v["vocalism_kind"]],
+            "vocalism_delivery": [x["id"] for x in v["vocalism_delivery"]],
+            "max_bars": v["max_bars"],
+        }
+    if topic == "edits":
+        return {
+            "presets": meta["studio"]["presets"],
+            "max_region_bars": meta["studio"]["max_region_bars"],
+        }
+    if topic == "events":
+        return {"events": arr["events"], "stop_lengths": arr["stop_lengths"], "lanes": arr["lanes"]}
+    if topic == "templates":
+        return {
+            "section_kinds": arr["section_kinds"],
+            "max_total_bars": arr["max_total_bars"],
+            "templates": [
+                {
+                    "id": t["id"],
+                    "label": t["label"],
+                    "sections": [f"{x['kind']}:{x['bars']}" for x in t["arrangement"]["sections"]],
+                }
+                for t in arr["templates"]
+            ],
+        }
+    if topic == "sample":
+        return {k: v for k, v in meta["sample"].items() if k != "key_roots"}
+    if topic == "export":
+        return {"formats": meta["export_formats"]}
+    if topic == "engine":
+        return {
+            "engine": meta["engine"],
+            "separation": meta["separation"],
+            "minimax": meta["minimax"],
+        }
+    raise invalid(f"No options topic {topic!r}.", f"Topics: {', '.join(OPTION_TOPICS)}.")

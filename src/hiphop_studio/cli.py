@@ -1,4 +1,5 @@
-"""`hhs` command line: doctor, comfy inspect/lint, spike run, serve."""
+"""`hhs` command line: doctor, comfy inspect/lint, spike run, serve, and the song commands
+that talk to the running app (see `cli_remote`)."""
 
 from __future__ import annotations
 
@@ -13,6 +14,7 @@ from pathlib import Path
 
 import httpx
 
+from . import cli_remote
 from .config import REPO_ROOT, Settings
 from .engines import AceStepEngine, ComfyClient, ComfyEngine, EngineError
 from .engines.process import ManagedProcess, acestep_process, comfy_process
@@ -273,11 +275,14 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="also listen on the home network so a phone can open the app (needs a token)",
     )
+    cli_remote.register(sub)
     return p
 
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+    if args.cmd in cli_remote.COMMANDS:
+        return cli_remote.run(args)
     s = Settings.from_env()
     try:
         if args.cmd == "doctor":

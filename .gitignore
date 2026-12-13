@@ -13,3 +13,13 @@ node_modules/
 *.tsbuildinfo
 
 .claude/*
+# Internal design notes, kept on this computer only. The wiki in docs/wiki/ is tracked.
+/docs/NOT_COVERED.md
+/docs/R0.md
+/docs/R1.md
+/docs/R2.md
+/docs/R3.md
+/docs/R4.md
+/docs/R5.md
+/docs/R6.md
+/docs/UI.md
